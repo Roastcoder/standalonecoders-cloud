@@ -57,13 +57,6 @@
                         <x-version x-show="!collapsed" title="v{{ config('constants.coolify.version') }}"
                             class="min-w-0 truncate !text-[10px] font-mono text-neutral-400 dark:text-fg-faint !opacity-100 hover:!opacity-100 dark:hover:text-fg hover:text-black" />
                     </div>
-                    @if (isInstanceAdmin() && !isCloud())
-                        <div x-show="!collapsed" class="ml-auto shrink-0">
-                            @persist('upgrade')
-                                <livewire:custom-upgrade />
-                            @endpersist
-                        </div>
-                    @endif
                 </div>
                 {{-- Collapse toggle + team switcher --}}
                 <div
@@ -77,6 +70,14 @@
                     {{-- Page toolbars (the canvases) dock here on desktop. --}}
                     <div id="page-toolbar-slot" class="flex shrink-0 items-center empty:hidden"></div>
                     <div id="configuration-warning-hud-slot" class="relative shrink-0"></div>
+                    @if (isInstanceAdmin() && !isCloud())
+                        {{-- Update badge on the right: the sidebar-wide brand block is too narrow for it. --}}
+                        <div class="shrink-0">
+                            @persist('upgrade')
+                                <livewire:custom-upgrade />
+                            @endpersist
+                        </div>
+                    @endif
                     <livewire:deployments-indicator variant="topbar" />
                     {{-- Resource actions dock here on desktop. --}}
                     <div id="resource-action-hud-slot" x-ref="resourceActions" class="hidden shrink-0 items-center xl:flex"></div>
