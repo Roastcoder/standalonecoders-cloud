@@ -12,6 +12,16 @@ Maintained by [@Roastcoder](https://github.com/Roastcoder) &bull; Built on [Cool
 
 </div>
 
+```text
+  ███████╗ ██████╗    ██████╗██╗      ██████╗ ██╗   ██╗██████╗
+  ██╔════╝██╔════╝   ██╔════╝██║     ██╔═══██╗██║   ██║██╔══██╗
+  ███████╗██║        ██║     ██║     ██║   ██║██║   ██║██║  ██║
+  ╚════██║██║        ██║     ██║     ██║   ██║██║   ██║██║  ██║
+  ███████║╚██████╗   ╚██████╗███████╗╚██████╔╝╚██████╔╝██████╔╝
+  ╚══════╝ ╚═════╝    ╚═════╝╚══════╝ ╚═════╝  ╚═════╝ ╚═════╝
+  StandaloneCoders Cloud installer   mail · WhatsApp AI · safe updates
+```
+
 ## What you get
 
 Everything Coolify does: deploy from Git or Docker images, managed databases with backups, one-click services,
