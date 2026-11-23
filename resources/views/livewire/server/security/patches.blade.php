@@ -34,6 +34,33 @@
         <x-server.sidebar :server="$server" activeMenu="security" activeSubMenu="patches" />
 
         <div class="application-settings-form flex w-full flex-col gap-6">
+            @if ($updateProgress)
+                <div @if ($updateProgress['running']) wire:poll.3s="refreshUpdateProgress" @endif
+                    class="rounded-lg border border-neutral-200 p-4 dark:border-coolgray-300" role="status" aria-live="polite">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="text-sm font-medium dark:text-white">
+                            @if ($updateProgress['running'])
+                                Updating packages in the background: {{ $updateProgress['percent'] }}%
+                            @elseif ($updateProgress['failed'])
+                                The last package update failed
+                            @else
+                                The last package update finished
+                            @endif
+                        </div>
+                        <x-forms.button type="button" wire:click="showUpdateLogs">View logs</x-forms.button>
+                    </div>
+                    <div class="mt-3 h-2 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-coolgray-300">
+                        <div class="h-full rounded-full transition-all duration-500 {{ $updateProgress['failed'] ? 'bg-red-500' : 'bg-green-500' }}"
+                            style="width: {{ $updateProgress['percent'] }}%;"></div>
+                    </div>
+                    <div class="mt-2 text-xs text-neutral-500 dark:text-neutral-400">
+                        {{ $updateProgress['done'] }} of {{ $updateProgress['total'] }} {{ Str::plural('package', $updateProgress['total']) }} set up · started {{ $updateProgress['started'] }}.
+                        @if ($updateProgress['running'])
+                            You can leave this page; the update keeps running on the server.
+                        @endif
+                    </div>
+                </div>
+            @endif
             <form wire:submit="submit">
                 <x-unsaved-bar action="submit" />
 

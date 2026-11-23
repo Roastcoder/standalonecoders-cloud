@@ -536,3 +536,21 @@ describe('audit trail', function () {
             ->and($event->metadata)->toMatchArray(['enabled' => true, 'time' => '03:00', 'package_manager' => 'apt', 'result' => 'success']);
     });
 });
+
+it('shows how far a background package update is and keeps it after leaving the page', function () {
+    $this->actingAs($this->admin);
+    session(['currentTeam' => $this->team]);
+    $activity = activity()->withProperties(['status' => 'in_progress'])->log(json_encode([
+        ['output' => "Unpacking openssl\nSetting up openssl (3.0.13-0ubuntu3.4) ...", 'type' => 'stdout', 'timestamp' => now(), 'batch' => 1, 'order' => 1],
+    ]));
+    Cache::put("server-package-update:{$this->server->uuid}", ['activity_id' => $activity->id, 'total' => 2], now()->addDay());
+
+    $page = Livewire::test(Patches::class, ['server_uuid' => $this->server->uuid]);
+    expect($page->get('updateProgress'))->toMatchArray(['done' => 1, 'total' => 2, 'percent' => 50, 'running' => true]);
+    $page->assertSee('Updating packages in the background: 50%');
+
+    $activity->update(['properties' => ['status' => 'finished']]);
+    $page->call('refreshUpdateProgress');
+    expect($page->get('updateProgress'))->toMatchArray(['percent' => 100, 'running' => false, 'failed' => false]);
+    $page->assertSee('The last package update finished');
+});

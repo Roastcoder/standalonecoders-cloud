@@ -14,6 +14,7 @@ use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Support\Facades\Cache;
 use Livewire\Attributes\Locked;
 use Livewire\Component;
+use Spatie\Activitylog\Models\Activity;
 
 class Patches extends Component
 {
@@ -41,6 +42,9 @@ class Patches extends Component
 
     public string $autoSecurityUpdatesTime = '03:00';
 
+    /** Progress of the last package update on this server: done, total, percent, running, failed. */
+    public ?array $updateProgress = null;
+
     public function getListeners()
     {
         return $this->teamChannelListeners([
@@ -54,6 +58,46 @@ class Patches extends Component
         $this->authorize('viewSecurity', $this->server);
         $this->loadResult();
         $this->syncSettings();
+        $this->refreshUpdateProgress();
+    }
+
+    private function updateCacheKey(): string
+    {
+        return "server-package-update:{$this->server->uuid}";
+    }
+
+    /** Counts the packages apt or dnf has finished from the update's live output, so the page shows how far it is. */
+    public function refreshUpdateProgress(): void
+    {
+        $run = Cache::get($this->updateCacheKey());
+        $activity = $run ? Activity::find($run['activity_id']) : null;
+        if (! $activity) {
+            $this->updateProgress = null;
+
+            return;
+        }
+        $output = collect(json_decode($activity->description ?: '[]', true) ?: [])->pluck('output')->implode("\n");
+        $done = preg_match_all('/^\s*(Setting up|Upgrading|Installing|Upgraded|Installed)\b/m', $output);
+        $status = data_get($activity, 'properties.status');
+        $running = in_array($status, ['queued', 'in_progress'], true);
+        $total = max(1, (int) $run['total'], $done);
+        $this->updateProgress = [
+            'done' => $done,
+            'total' => $total,
+            'percent' => $running ? min(99, (int) floor($done * 100 / $total)) : 100,
+            'running' => $running,
+            'failed' => in_array($status, ['error', 'killed', 'cancelled'], true),
+            'started' => $activity->created_at?->diffForHumans(),
+        ];
+    }
+
+    public function showUpdateLogs(): void
+    {
+        $run = Cache::get($this->updateCacheKey());
+        if ($run) {
+            $this->dispatch('startupdate');
+            $this->dispatch('activityMonitor', $run['activity_id']);
+        }
     }
 
     private function syncSettings(): void
@@ -283,6 +327,11 @@ class Patches extends Component
             'package_manager' => $packageManager,
             'activity_id' => $activity->id,
         ]);
+        Cache::put($this->updateCacheKey(), [
+            'activity_id' => $activity->id,
+            'total' => $all ? count(data_get($savedResult, 'updates', [])) : 1,
+        ], now()->addDay());
+        $this->refreshUpdateProgress();
         $this->dispatch('startupdate');
         $this->dispatch('activityMonitor', $activity->id);
     }
