@@ -81,6 +81,8 @@ class UpdatePackage
      *
      * @return array<int, string>|null
      */
+    private const SURVIVES_DISCONNECT = 'systemd-run --quiet --wait --pipe --collect --unit=server-package-update ';
+
     public static function commands(?string $packageManager, ?string $escapedPackage = null): ?array
     {
         $aptOptions = '-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold';
@@ -89,9 +91,11 @@ class UpdatePackage
             'apt' => [
                 'env DEBIAN_FRONTEND=noninteractive dpkg --configure -a --force-confdef --force-confold 2>/dev/null || true',
                 'env DEBIAN_FRONTEND=noninteractive apt-get update -qq',
-                $escapedPackage === null
-                    ? "env DEBIAN_FRONTEND=noninteractive apt-get {$aptOptions} upgrade"
-                    : "env DEBIAN_FRONTEND=noninteractive apt-get {$aptOptions} install --only-upgrade {$escapedPackage}",
+                // Runs as its own systemd unit, so it finishes even when upgrading Docker restarts the panel and drops this SSH session.
+                // --with-new-pkgs installs what a kernel update needs; it never removes packages and respects holds.
+                self::SURVIVES_DISCONNECT.($escapedPackage === null
+                    ? "env DEBIAN_FRONTEND=noninteractive apt-get {$aptOptions} --with-new-pkgs upgrade"
+                    : "env DEBIAN_FRONTEND=noninteractive apt-get {$aptOptions} install --only-upgrade {$escapedPackage}"),
             ],
             'dnf' => [$escapedPackage === null ? 'dnf upgrade -y' : "dnf upgrade -y {$escapedPackage}"],
             'zypper' => [$escapedPackage === null ? 'zypper --non-interactive update' : "zypper --non-interactive update {$escapedPackage}"],

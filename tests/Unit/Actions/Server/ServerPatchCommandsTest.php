@@ -19,12 +19,16 @@ afterEach(function () {
 });
 
 it('updates apt packages without prompts and keeps changed configuration files', function () {
+    $configure = 'env DEBIAN_FRONTEND=noninteractive dpkg --configure -a --force-confdef --force-confold 2>/dev/null || true';
+    $run = 'systemd-run --quiet --wait --pipe --collect --unit=server-package-update ';
     expect(UpdatePackage::commands('apt'))->toBe([
+        $configure,
         'env DEBIAN_FRONTEND=noninteractive apt-get update -qq',
-        'env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade',
+        $run.'env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --with-new-pkgs upgrade',
     ])->and(UpdatePackage::commands('apt', "'openssl'"))->toBe([
+        $configure,
         'env DEBIAN_FRONTEND=noninteractive apt-get update -qq',
-        "env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade 'openssl'",
+        $run."env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade 'openssl'",
     ]);
 });
 
@@ -32,8 +36,9 @@ it('runs the apt update commands with sudo for a non-root user', function () {
     $parsed = parseCommandsByLineForSudo(collect(UpdatePackage::commands('apt', "'openssl'")), patchCommandsNonRootServer());
 
     expect($parsed)->toBe([
+        'sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a --force-confdef --force-confold 2>/dev/null || sudo true',
         'sudo env DEBIAN_FRONTEND=noninteractive apt-get update -qq',
-        "sudo env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade 'openssl'",
+        "sudo systemd-run --quiet --wait --pipe --collect --unit=server-package-update env DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --only-upgrade 'openssl'",
     ]);
 });
 
