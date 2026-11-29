@@ -54,7 +54,7 @@ class GuestAssistantJob implements ShouldBeEncrypted, ShouldQueue
                 : (count($chat) === 2 ? "Thanks! I've passed this on. You'll get a reply as soon as possible." : null);
         }
         if ($first && MeharBot::enabled()) {
-            $reply .= "\n\nMehar Advisory partner? Reply *login* to use the dashboard here.";
+            $reply .= "\n\nNeed a loan? Reply *login* for Mehar Advisory loan services.";
         }
 
         // Only the last two exchanges: the small local model copies long histories instead of answering.
