@@ -11,7 +11,39 @@
             </p>
         </div>
         @can('create', App\Models\S3Storage::class)
-            <div class="w-fit shrink-0">
+            <div class="flex w-fit shrink-0 flex-wrap gap-2">
+                <x-modal-input title="Connect Google Drive" :closeOutside="false">
+                    <x-slot:content>
+                        <button type="button" class="button">
+                            <x-reicon name="storages" class="size-3.5" />
+                            Google Drive
+                        </button>
+                    </x-slot:content>
+                    <form method="POST" action="{{ route('storage.google-drive.connect') }}" class="flex flex-col gap-3 text-[13px]">
+                        @csrf
+                        <ol class="list-decimal space-y-1 pl-5 text-[12px] text-neutral-600 dark:text-fg-dim">
+                            <li>In <a class="underline" href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud</a>, enable the Google Drive API.</li>
+                            <li>Under Google Auth Platform, set the app to <strong>External</strong> and publish it (<strong>In production</strong>). In testing mode Google cuts the access after 7 days.</li>
+                            <li>Create an OAuth client of type <strong>Web application</strong> with this redirect URI:</li>
+                        </ol>
+                        <div class="flex items-center gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 dark:border-white/[0.08] dark:bg-white/[0.04]">
+                            <code class="min-w-0 flex-1 truncate text-[11px]">{{ App\Services\GoogleDriveGateway::redirectUri() }}</code>
+                            <x-copy-button :value="App\Services\GoogleDriveGateway::redirectUri()" label="Copy redirect URI" />
+                        </div>
+                        <label class="flex flex-col gap-1">Client ID
+                            <input class="input" name="client_id" required autocomplete="off" placeholder="1234-abc.apps.googleusercontent.com">
+                        </label>
+                        <label class="flex flex-col gap-1">Client secret
+                            <input class="input" name="client_secret" type="password" required autocomplete="off">
+                        </label>
+                        <label class="flex flex-col gap-1">Drive folder for backups
+                            <input class="input" name="folder" required value="standalonecoders-backups" pattern="[a-z0-9][a-z0-9.\-]{1,61}[a-z0-9]"
+                                title="3-63 lowercase letters, numbers, dots or dashes">
+                        </label>
+                        <p class="text-[11px] text-neutral-500 dark:text-fg-faint">The panel only sees files it creates in your Drive. Then select "Google Drive" as the S3 storage of a backup.</p>
+                        <button type="submit" class="button button-highlighted w-fit">Sign in with Google</button>
+                    </form>
+                </x-modal-input>
                 <x-modal-input title="New S3 Storage" :closeOutside="false">
                     <x-slot:content>
                         <button type="button"
@@ -25,6 +57,12 @@
             </div>
         @endcan
     </header>
+
+    @foreach (['error' => 'border-red-300 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300', 'success' => 'border-green-300 bg-green-50 text-green-800 dark:border-green-500/30 dark:bg-green-500/10 dark:text-green-300'] as $flash => $classes)
+        @if (session($flash))
+            <div role="{{ $flash === 'error' ? 'alert' : 'status' }}" class="mb-4 rounded-lg border px-3 py-2 text-[13px] {{ $classes }}">{{ session($flash) }}</div>
+        @endif
+    @endforeach
 
     @if ($s3->isEmpty())
         <x-empty title="No S3 storage yet"
