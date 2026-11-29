@@ -68,12 +68,16 @@ class Whatsapp extends Controller
     }
 
     /**
-     * The number is shared with StoryFrame (video bot, its own WAHA link). Loan services are the default; "2" or "video" hands the chat
+     * The number is shared with StoryFrame (video bot, its own WAHA link), for STORYFRAME_WHATSAPP_NUMBERS only. Loan services are the default; "2" or "video" hands the chat
      * to StoryFrame and we stay silent until "0"/"menu". StoryFrame reads these two messages (the first line must stay the same there).
      * Returns true when the message was handled here.
      */
     private static function mainMenu(string $number, string $body): bool
     {
+        $last10 = substr($number, -10);
+        if (! collect(AiSettings::numbers(config('services.storyframe.numbers')))->contains(fn (string $n) => substr($n, -10) === $last10)) {
+            return false; // video is only for the numbers in STORYFRAME_WHATSAPP_NUMBERS; everyone else keeps the loan bot as before
+        }
         $video = 'whatsapp-video:'.$number;
         $command = strtolower($body);
         $menu = in_array($command, ['0', 'menu'], true) || (in_array($command, ['hi', 'hello', 'hey', 'start'], true) && ! MeharBot::wants($number, ''));

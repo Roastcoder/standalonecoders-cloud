@@ -103,4 +103,9 @@ return [
         'otp_message' => env('SMS_OTP_MESSAGE', 'Dear Customer, your OTP for Mehar Finance signup is :code. Do not share it with anyone. - Mehar Advisory'),
     ],
 
+    // Fork-only: WhatsApp numbers that see the StoryFrame video option (comma separated); empty = nobody
+    'storyframe' => [
+        'numbers' => env('STORYFRAME_WHATSAPP_NUMBERS', ''),
+    ],
+
 ];
