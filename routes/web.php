@@ -16,6 +16,7 @@ use App\Http\Controllers\Api\SharedVariableCanvasController;
 use App\Http\Controllers\Api\TagCanvasController;
 use App\Http\Controllers\Controller;
 use App\Http\Controllers\FileBrowserDownloadController;
+use App\Http\Controllers\GoogleDriveController;
 use App\Http\Controllers\OauthController;
 use App\Http\Controllers\ProfileAvatarController;
 use App\Http\Controllers\ProjectIconController;
@@ -355,6 +356,8 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::prefix('storages')->middleware('access.team-wide')->group(function () {
         Route::get('/', StorageIndex::class)->name('storage.index');
+        Route::post('/google-drive/connect', [GoogleDriveController::class, 'connect'])->name('storage.google-drive.connect');
+        Route::get('/google-drive/callback', [GoogleDriveController::class, 'callback'])->name('storage.google-drive.callback');
         Route::get('/{storage_uuid}', StorageShow::class)->name('storage.show');
         Route::get('/{storage_uuid}/danger', StorageShow::class)->name('storage.danger');
         Route::get('/{storage_uuid}/resources', StorageShow::class)->name('storage.resources');

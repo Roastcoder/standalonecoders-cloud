@@ -49,6 +49,11 @@ class S3Storage extends BaseModel
      */
     private const RESOLVE_PROBE_TIMEOUT_SECONDS = 5;
 
+    /** The Google Drive storage is served as S3 by an rclone container on the panel server (GoogleDriveGateway). */
+    public const GOOGLE_DRIVE_UUID = 'google-drive';
+
+    public const GOOGLE_DRIVE_HOST = 'coolify-gdrive';
+
     protected $fillable = [
         'team_id',
         'name',
@@ -431,9 +436,26 @@ class S3Storage extends BaseModel
      */
     public function trustedInternalHosts(): array
     {
+        if ($this->isGoogleDrive()) {
+            return [self::GOOGLE_DRIVE_HOST];
+        }
+
         return $this->uuid === 'minio' && parse_url($this->endpoint, PHP_URL_HOST) === 'coolify-minio'
             ? ['coolify-minio']
             : [];
+    }
+
+    public function isGoogleDrive(): bool
+    {
+        return $this->uuid === self::GOOGLE_DRIVE_UUID && parse_url((string) $this->endpoint, PHP_URL_HOST) === self::GOOGLE_DRIVE_HOST;
+    }
+
+    /**
+     * Helper containers that are not started on the `coolify` network need it to reach the Google Drive gateway.
+     */
+    public function helperNetworkOption(): string
+    {
+        return $this->isGoogleDrive() ? ' --network coolify' : '';
     }
 
     private function toUserFriendlyConnectionException(\Throwable $exception): \Throwable
