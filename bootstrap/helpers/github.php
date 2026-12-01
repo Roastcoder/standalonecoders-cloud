@@ -152,10 +152,17 @@ function encodeGithubPathSegment(string $segment): string
 
 function assertGithubClockInSync(string $apiUrl): void
 {
+    $requestStart = CarbonImmutable::now()->setTimezone('UTC');
     $response = Http::GitSource($apiUrl)->get("{$apiUrl}/zen");
     $serverTime = CarbonImmutable::now()->setTimezone('UTC');
     $githubTime = Carbon::parse($response->header('date'));
-    $timeDiff = abs($serverTime->diffInSeconds($githubTime));
+    // GitHub stamps its Date header during the request, so only time outside the request counts as clock drift.
+    // A slow response is not a wrong clock.
+    $timeDiff = match (true) {
+        $githubTime->lt($requestStart) => $requestStart->diffInSeconds($githubTime, true),
+        $githubTime->gt($serverTime) => $serverTime->diffInSeconds($githubTime, true),
+        default => 0,
+    };
 
     if ($timeDiff > 50) {
         throw new Exception(
