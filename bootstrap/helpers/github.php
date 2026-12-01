@@ -150,6 +150,8 @@ function encodeGithubPathSegment(string $segment): string
     return rawurlencode($segment);
 }
 
+const GITHUB_CLOCK_TOLERANCE_SECONDS = 150;
+
 function assertGithubClockInSync(string $apiUrl): void
 {
     // Some GitHub front ends send a Date header that is seconds to minutes old, and each request can reach another
@@ -166,7 +168,7 @@ function assertGithubClockInSync(string $apiUrl): void
             $githubTime->gt($serverTime) => $serverTime->diffInSeconds($githubTime, true),
             default => 0,
         };
-        if ($timeDiff <= 50) {
+        if ($timeDiff <= GITHUB_CLOCK_TOLERANCE_SECONDS) {
             return;
         }
     }
@@ -201,8 +203,10 @@ function generateGithubToken(GithubApp $source, string $type)
 
     $jwt = $tokenBuilder
         ->issuedBy($source->app_id)
-        ->issuedAt($now->modify('-1 minute'))
-        ->expiresAt($now->modify('+8 minutes'))
+        // GitHub rejects an iat in its future and an exp more than 10 minutes ahead: this window allows a clock
+        // up to 3 minutes off in either direction (GITHUB_CLOCK_TOLERANCE_SECONDS).
+        ->issuedAt($now->modify('-3 minutes'))
+        ->expiresAt($now->modify('+6 minutes'))
         ->getToken($algorithm, $signingKey)
         ->toString();
 
@@ -296,8 +300,10 @@ function generateGithubAppJwt(string $privateKey, string|int $appId): string
 
     return $tokenBuilder
         ->issuedBy((string) $appId)
-        ->issuedAt($now->modify('-1 minute'))
-        ->expiresAt($now->modify('+8 minutes'))
+        // GitHub rejects an iat in its future and an exp more than 10 minutes ahead: this window allows a clock
+        // up to 3 minutes off in either direction (GITHUB_CLOCK_TOLERANCE_SECONDS).
+        ->issuedAt($now->modify('-3 minutes'))
+        ->expiresAt($now->modify('+6 minutes'))
         ->getToken($algorithm, InMemory::plainText($privateKey))
         ->toString();
 }
