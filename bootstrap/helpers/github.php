@@ -152,27 +152,32 @@ function encodeGithubPathSegment(string $segment): string
 
 function assertGithubClockInSync(string $apiUrl): void
 {
-    $requestStart = CarbonImmutable::now()->setTimezone('UTC');
-    $response = Http::GitSource($apiUrl)->get("{$apiUrl}/zen");
-    $serverTime = CarbonImmutable::now()->setTimezone('UTC');
-    $githubTime = Carbon::parse($response->header('date'));
-    // GitHub stamps its Date header during the request, so only time outside the request counts as clock drift.
-    // A slow response is not a wrong clock.
-    $timeDiff = match (true) {
-        $githubTime->lt($requestStart) => $requestStart->diffInSeconds($githubTime, true),
-        $githubTime->gt($serverTime) => $serverTime->diffInSeconds($githubTime, true),
-        default => 0,
-    };
-
-    if ($timeDiff > 50) {
-        throw new Exception(
-            'System time is out of sync with GitHub API time:<br>'.
-            '- System time: '.$serverTime->format('Y-m-d H:i:s').' UTC<br>'.
-            '- GitHub time: '.$githubTime->format('Y-m-d H:i:s').' UTC<br>'.
-            '- Difference: '.$timeDiff.' seconds<br>'.
-            'Please synchronize your system clock.'
-        );
+    // Some GitHub front ends send a Date header that is seconds to minutes old, and each request can reach another
+    // one. Only a clock that is off for every attempt is reported.
+    for ($attempt = 1; $attempt <= 3; $attempt++) {
+        $requestStart = CarbonImmutable::now()->setTimezone('UTC');
+        $response = Http::GitSource($apiUrl)->get("{$apiUrl}/zen");
+        $serverTime = CarbonImmutable::now()->setTimezone('UTC');
+        $githubTime = Carbon::parse($response->header('date'));
+        // GitHub stamps its Date header during the request, so only time outside the request counts as clock drift.
+        // A slow response is not a wrong clock.
+        $timeDiff = match (true) {
+            $githubTime->lt($requestStart) => $requestStart->diffInSeconds($githubTime, true),
+            $githubTime->gt($serverTime) => $serverTime->diffInSeconds($githubTime, true),
+            default => 0,
+        };
+        if ($timeDiff <= 50) {
+            return;
+        }
     }
+
+    throw new Exception(
+        'System time is out of sync with GitHub API time:<br>'.
+        '- System time: '.$serverTime->format('Y-m-d H:i:s').' UTC<br>'.
+        '- GitHub time: '.$githubTime->format('Y-m-d H:i:s').' UTC<br>'.
+        '- Difference: '.$timeDiff.' seconds<br>'.
+        'Please synchronize your system clock.'
+    );
 }
 
 function githubAppPrivateKey(GithubApp $source): ?PrivateKey

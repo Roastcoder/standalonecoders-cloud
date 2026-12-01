@@ -32,3 +32,14 @@ it('reports a clock that is ahead of github', function () {
 
     assertGithubClockInSync('https://api.github.com');
 })->throws(Exception::class, 'System time is out of sync with GitHub API time');
+
+it('passes when a later github response has a current date', function () {
+    $this->freezeTime();
+    Http::preventStrayRequests();
+    Http::fake(['https://api.github.com/zen' => Http::sequence()
+        ->push('ok', 200, ['Date' => now()->subMinutes(2)->toRfc7231String()])
+        ->push('ok', 200, ['Date' => now()->toRfc7231String()])]);
+
+    assertGithubClockInSync('https://api.github.com');
+    Http::assertSentCount(2);
+});
