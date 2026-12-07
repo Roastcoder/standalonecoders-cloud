@@ -130,6 +130,6 @@ it('knows who is a CRM contact, and nobody when the CRM is off', function () {
 
     expect($crm->hasContact('+91 90000 00001'))->toBeTrue()
         ->and($crm->hasContact('919000000002'))->toBeFalse()
-        ->and($crm->hasContact('919000000001'))->toBeFalse();
+        ->and($crm->hasContact('919000000001'))->toBeNull();
     Http::assertSent(fn ($request) => $request['phone_normalized'] === 'eq.919000000001' && $request->hasHeader('Authorization', 'Bearer service'));
 });

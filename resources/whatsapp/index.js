@@ -106,14 +106,19 @@ async function send(to, content, options = {}) {
 
 const crm = createCrm({ client, MessageMedia, secret: SECRET, webhookUrl: CRM_WEBHOOK_URL, state: () => ({ state, me }), send, numberOf, templatesFile: '/data/crm-templates.json' });
 if (CRM_WEBHOOK_URL) {
-    client.on('message_reaction', crm.onReaction);
+    client.on('message_reaction', async (reaction) => {
+        const number = reaction.id.fromMe ? null : await numberOf(reaction.senderId).catch(() => null);
+        if (number && await isForCrm({ id: reaction.id._serialized, number, body: '' }).catch(() => false)) {
+            await crm.onReaction(reaction);
+        }
+    });
     client.on('message_ack', crm.onAck);
 }
 
 // Files people send (documents and photos), kept for 15 minutes so the app can fetch the one it needs from GET /media/<id>.
 const media = new Map();
 const MEDIA_TYPES = ['document', 'image'];
-// The app never reads these, so they can go to the CRM without asking it.
+// The app does not read these: it only says whether the CRM gets them.
 const CRM_ONLY_TYPES = ['audio', 'ptt', 'video', 'sticker', 'location'];
 const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
 
@@ -140,13 +145,18 @@ async function askApp(body) {
     }
 }
 
+/** Only messages the app leaves to the CRM go there, so passwords and OTPs for its own bots stay out of it. */
+async function isForCrm(body) {
+    const response = await askApp(body);
+    console.log('Forwarded a message from', body.number ? '…' + String(body.number).slice(-4) : 'unknown', '->', response.status);
+    return Boolean(CRM_WEBHOOK_URL) && response.ok && (await response.json()).crm === true;
+}
+
 client.on('message_create', async (message) => {
     console.log('Event:', message.type, message.fromMe ? 'own' : 'incoming', 'from', mask(message.from), 'to', mask(message.to));
     const isMedia = MEDIA_TYPES.includes(message.type) && message.hasMedia && !message.fromMe;
-    if (CRM_WEBHOOK_URL && CRM_ONLY_TYPES.includes(message.type)) {
-        return crm.onMessage(message);
-    }
-    if ((message.type !== 'chat' && !isMedia) || message.from.endsWith('@g.us') || message.from === 'status@broadcast' || !WEBHOOK_URL) {
+    const crmOnly = CRM_WEBHOOK_URL && !message.fromMe && CRM_ONLY_TYPES.includes(message.type);
+    if ((message.type !== 'chat' && !isMedia && !crmOnly) || message.from.endsWith('@g.us') || message.from === 'status@broadcast' || !WEBHOOK_URL) {
         return;
     }
     if (message.fromMe && outgoing.delete(message.body)) {
@@ -177,10 +187,8 @@ client.on('message_create', async (message) => {
             }
         }
         // A photo or document comes with its caption as the body.
-        const response = await askApp({ id: message.id._serialized, number: number || '', body: message.body || '', media: file, crm_menu: crm.hasMenu(number) });
-        console.log('Forwarded a message from', number ? '…' + String(number).slice(-4) : 'unknown', message.fromMe ? '(own chat)' : '', '->', response.status);
-        // Only messages the app leaves to the CRM, so passwords and OTPs for its own bots stay out of it.
-        if (CRM_WEBHOOK_URL && response.ok && (await response.json()).crm === true) {
+        const forCrm = await isForCrm({ id: message.id._serialized, number: number || '', body: crmOnly ? '' : (message.body || ''), media: file, crm_menu: crm.hasMenu(number) });
+        if (forCrm) {
             await crm.onMessage(message);
         }
     } catch (error) {
