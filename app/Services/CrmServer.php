@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Helpers\SshMultiplexingHelper;
 use App\Models\Server;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -48,6 +50,7 @@ class CrmServer
     {
         $dir = self::DIR;
         $this->writeEnv($this->environment($domain, $this->env()));
+        Cache::forget('crm-service-key');
 
         $commands = ["mkdir -p {$dir}/db {$dir}/files"];
         foreach (['compose.yaml', 'roles.sql', 'migrate.sh'] as $file) {
@@ -96,6 +99,20 @@ class CrmServer
             throw new RuntimeException('The CRM did not accept this login: '.($response->json('msg') ?? 'HTTP '.$response->status()));
         }
         $this->connectWhatsapp($env, (string) $response->json('id'));
+    }
+
+    /** Whether this number is in the CRM's contacts. False when the CRM is off, so the panel answers as it would without it. */
+    public function hasContact(string $number): bool
+    {
+        try {
+            $key = Crypt::decryptString(Cache::remember('crm-service-key', now()->addMinutes(10), fn () => Crypt::encryptString($this->env()['SERVICE_KEY'] ?? '')));
+
+            return $key !== '' && $this->api(['SERVICE_KEY' => $key])->connectTimeout(2)->timeout(5)
+                ->get('http://'.self::CONTAINER.'-rest:3000/contacts', ['select' => 'id', 'limit' => 1, 'phone_normalized' => 'eq.'.preg_replace('/\D/', '', $number)])
+                ->throw()->json() !== [];
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     /** Fills in the CRM's WhatsApp settings, which would otherwise ask for a Meta token. */

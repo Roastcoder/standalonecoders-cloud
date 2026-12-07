@@ -3,10 +3,12 @@
 // the way Meta signs them. The CRM keeps only messages from people who are in its contacts, so nothing is stored here
 // and files are downloaded from WhatsApp only when the CRM asks for them.
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 
 // Fixed ids of the one linked number. App\Services\CrmServer uses the same ones.
 const PHONE_ID = '100000000000001';
 const ACCOUNT_ID = '100000000000002';
+const MENU_HOURS = 24;
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const STATUS = { 1: 'sent', 2: 'delivered', 3: 'read', 4: 'read' };
 const MEDIA = { image: 'image', video: 'video', document: 'document', audio: 'audio', ptt: 'audio', sticker: 'sticker' };
@@ -22,7 +24,16 @@ class GraphError extends Error {
     }
 }
 
-/** Buttons and lists do not exist on WhatsApp Web: show them as numbered options. */
+/** The layout of a WhatsApp template: bold header, body, options, small footer. Options are numbered: WhatsApp Web has no buttons. */
+function layout({ header, body, links = [], options, footer }) {
+    const number = (n) => (n === 10 ? '🔟' : String(n).replace(/\d/g, (digit) => `${digit}\uFE0F\u20E3`));
+    const lines = options.map((option, index) => `${number(index + 1)} ${option.title}${option.description ? `\n_${option.description}_` : ''}`);
+    const note = footer || (options.length ? 'Reply with a number' : '');
+
+    return [header && `*${header}*`, body, links.join('\n'), lines.join('\n'), note && `_${note}_`].filter(Boolean).join('\n\n');
+}
+
+/** Buttons and lists as numbered options. */
 function interactiveToText(interactive) {
     const action = interactive.action || {};
     const options = interactive.type === 'list'
@@ -31,11 +42,36 @@ function interactiveToText(interactive) {
     if (!options.length) {
         throw new GraphError('This kind of message is not supported on a linked WhatsApp number.');
     }
-    const lines = options.map((option, index) => `${index + 1}. ${option.title}${option.description ? ` - ${option.description}` : ''}`);
-    const text = [interactive.header?.text && `*${interactive.header.text}*`, interactive.body?.text, lines.join('\n'), interactive.footer?.text && `_${interactive.footer.text}_`]
-        .filter(Boolean).join('\n\n');
+    const text = layout({ header: interactive.header?.text, body: interactive.body?.text, options, footer: interactive.footer?.text });
 
     return { text, type: interactive.type === 'list' ? 'list_reply' : 'button_reply', options };
+}
+
+/** WhatsApp Web has no templates either: fill one in and send it as a normal message. Quick replies become numbered options. */
+function templateToText(template, components = []) {
+    const part = (type) => template.components.find((component) => component.type === type);
+    const fill = (text, parameters = []) => String(text).replace(/\{\{\s*(\d+)\s*\}\}/g, (_, n) => {
+        const value = parameters[n - 1]?.text;
+        if (value === undefined || value === '') {
+            throw new GraphError(`The template "${template.name}" needs a value for {{${n}}}.`, 400, 132000);
+        }
+
+        return value;
+    });
+    const given = (type, index) => components.find((component) => String(component.type).toLowerCase() === type && (index === undefined || Number(component.index) === index))?.parameters;
+    const buttons = part('BUTTONS')?.buttons || [];
+    const links = buttons.map((button, index) => {
+        switch (button.type) {
+            case 'URL': return `${button.text}: ${fill(button.url, given('button', index))}`;
+            case 'PHONE_NUMBER': return `${button.text}: ${button.phone_number}`;
+            case 'COPY_CODE': return `${button.text}: ${given('button', index)?.[0]?.coupon_code ?? [button.example].flat()[0]}`;
+        }
+    }).filter(Boolean);
+    const options = buttons.map((button, index) => ({ id: given('button', index)?.[0]?.payload || button.text, title: button.text, type: button.type })).filter((option) => option.type === 'QUICK_REPLY');
+    const header = part('HEADER');
+    const text = layout({ header: header && fill(header.text, given('header')), body: fill(part('BODY').text, given('body')), links, options, footer: part('FOOTER')?.text });
+
+    return { text, type: 'button_reply', options };
 }
 
 /**
@@ -43,8 +79,10 @@ function interactiveToText(interactive) {
  * @param gateway.state    () => { state, me }
  * @param gateway.send     (to, content, options) => { message, number }; throws when the number is not on WhatsApp
  * @param gateway.numberOf (id) => phone number behind a WhatsApp id
+ * @param gateway.templatesFile where the CRM's message templates are kept
+ * @param gateway.templateDelay ms between two template messages: WhatsApp blocks numbers that send in bulk
  */
-function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numberOf, fetch = globalThis.fetch, ackDelay = 2000 }) {
+function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numberOf, templatesFile, fetch = globalThis.fetch, ackDelay = 2000, templateDelay = 3000 }) {
     const token = derive(secret, 'crm-token');
     const appSecret = derive(secret, 'crm-webhook');
     // shortcut: both are lost on a restart (an old menu or tick is then ignored); store them in /data if that matters.
@@ -59,10 +97,75 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
         }
     };
 
-    async function push(value) {
+    const hasMenu = (number) => {
+        const menu = menus.get(digits(number));
+        return Boolean(menu) && Date.now() - menu.at < MENU_HOURS * 3600_000;
+    };
+
+    const readTemplates = () => (fs.existsSync(templatesFile) ? JSON.parse(fs.readFileSync(templatesFile, 'utf8')) : []);
+    const writeTemplates = (templates) => {
+        fs.writeFileSync(`${templatesFile}.new`, JSON.stringify(templates));
+        fs.renameSync(`${templatesFile}.new`, templatesFile);
+    };
+    const checkTemplate = (components) => {
+        if (!Array.isArray(components) || !components.some((component) => component.type === 'BODY' && component.text)) {
+            throw new GraphError('A template needs a body.');
+        }
+        if (components.some((component) => component.type === 'HEADER' && component.format !== 'TEXT')) {
+            throw new GraphError('On a linked WhatsApp number a template header can only be text.');
+        }
+
+        return components;
+    };
+
+    // There is nobody to review a template here: it is approved at once.
+    function createTemplate({ name, language, category, components }) {
+        const templates = readTemplates();
+        if (!name || !language) {
+            throw new GraphError('A template needs a name and a language.');
+        }
+        if (templates.some((template) => template.name === name && template.language === language)) {
+            throw new GraphError('A template with this name and language already exists.', 400, 2388024);
+        }
+        const template = { id: String(Date.now()) + crypto.randomInt(100, 999), name, language, category, status: 'APPROVED', components: checkTemplate(components) };
+        writeTemplates([...templates, template]);
+
+        return { id: template.id, status: template.status, category };
+    }
+
+    function editTemplate(id, { category, components }) {
+        const templates = readTemplates();
+        const template = templates.find((item) => item.id === id);
+        if (!template) {
+            throw new GraphError('This template does not exist.', 404);
+        }
+        Object.assign(template, { components: checkTemplate(components), ...(category && { category }) });
+        writeTemplates(templates);
+        // The CRM marks an edited template as waiting for review once it has this answer.
+        setTimeout(() => push({ event: 'APPROVED', message_template_id: id, message_template_name: template.name, message_template_language: template.language }, 'message_template_status_update'), ackDelay);
+
+        return { success: true };
+    }
+
+    function deleteTemplate(query) {
+        const id = query.get('hsm_id');
+        writeTemplates(readTemplates().filter((template) => template.name !== query.get('name') || (id && template.id !== id)));
+
+        return { success: true };
+    }
+
+    let lastTemplate = Promise.resolve();
+    const templateTurn = () => {
+        const turn = lastTemplate;
+        lastTemplate = turn.then(() => new Promise((resolve) => setTimeout(resolve, templateDelay)));
+
+        return turn;
+    };
+
+    async function push(value, field = 'messages') {
         const body = JSON.stringify({
             object: 'whatsapp_business_account',
-            entry: [{ id: ACCOUNT_ID, changes: [{ field: 'messages', value: { messaging_product: 'whatsapp', metadata: { display_phone_number: state().me || '', phone_number_id: PHONE_ID }, ...value } }] }],
+            entry: [{ id: ACCOUNT_ID, changes: [{ field, value: { messaging_product: 'whatsapp', metadata: { display_phone_number: state().me || '', phone_number_id: PHONE_ID }, ...value } }] }],
         });
         const signature = 'sha256=' + crypto.createHmac('sha256', appSecret).update(body).digest('hex');
         try {
@@ -99,7 +202,7 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
             const { latitude, longitude, name, address } = message.location;
             Object.assign(payload, { type: 'location', location: { latitude: Number(latitude), longitude: Number(longitude), name, address } });
         } else if (message.type === 'chat') {
-            const menu = menus.get(number);
+            const menu = hasMenu(number) ? menus.get(number) : null;
             const answer = message.body.trim().toLowerCase();
             const option = menu?.options.find((item, index) => answer === String(index + 1) || answer === String(item.title).toLowerCase());
             if (option) {
@@ -183,7 +286,15 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
             content = new MessageMedia(mimetype, Buffer.from(await response.arrayBuffer()).toString('base64'), filename);
             Object.assign(options, { caption: file.caption, sendMediaAsDocument: body.type === 'document', sendAudioAsVoice: mimetype === 'audio/ogg' });
         } else if (body.type === 'template') {
-            throw new GraphError('Templates need the official WhatsApp Business API. Send a normal message instead.', 400, 132001);
+            const { name, language, components } = body.template || {};
+            const template = readTemplates().find((item) => item.name === name && item.language === language?.code);
+            if (!template) {
+                throw new GraphError('This template does not exist. Submit it again in Settings > Templates.', 404, 132001);
+            }
+            const filled = templateToText(template, components);
+            content = filled.text;
+            menu = filled.options.length ? filled : null;
+            await templateTurn();
         } else {
             throw new GraphError('This kind of message is not supported on a linked WhatsApp number.');
         }
@@ -193,7 +304,7 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
         // A new message replaces the menu before it.
         menus.delete(number);
         if (menu) {
-            keep(menus, number, menu);
+            keep(menus, number, { ...menu, at: Date.now() });
         }
         const id = message?.id?._serialized || `sent-${crypto.randomUUID()}`;
         keep(sent, id, number);
@@ -201,7 +312,7 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
         return { messaging_product: 'whatsapp', contacts: [{ input: body.to, wa_id: number }], messages: [{ id }] };
     }
 
-    async function route(request, path, readJson) {
+    async function route(request, path, query, readJson) {
         const { state: linkState, me } = state();
         if (linkState !== 'ready') {
             throw new GraphError('WhatsApp is not linked. Link it in the panel first.', 503, 131000);
@@ -212,10 +323,15 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
             case `GET /${PHONE_ID}`: return phone;
             case `GET /${ACCOUNT_ID}/phone_numbers`: return { data: [phone] };
             case `GET /${ACCOUNT_ID}/subscribed_apps`: return { data: [{ whatsapp_business_api_data: { id: ACCOUNT_ID, name: 'Linked WhatsApp' } }] };
-            case `GET /${ACCOUNT_ID}/message_templates`: return { data: [] };
+            case `GET /${ACCOUNT_ID}/message_templates`: return { data: readTemplates() };
+            case `POST /${ACCOUNT_ID}/message_templates`: return createTemplate(await readJson(request));
+            case `DELETE /${ACCOUNT_ID}/message_templates`: return deleteTemplate(query);
             case `POST /${PHONE_ID}/register`:
             case `POST /${ACCOUNT_ID}/subscribed_apps`: return { success: true };
             case `POST /${PHONE_ID}/messages`: return sendMessage(await readJson(request));
+        }
+        if (request.method === 'POST' && /^\/\d+$/.test(path)) {
+            return editTemplate(path.slice(1), await readJson(request));
         }
         const file = request.method === 'GET' && path.match(/^\/(files\/)?m([\w-]+)$/);
         if (!file) {
@@ -246,7 +362,8 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
             return json(401, { error: { message: 'Invalid access token.', type: 'OAuthException', code: 190 } });
         }
         try {
-            const result = await route(request, request.url.slice('/graph'.length).split('?')[0], readJson);
+            const [path, query] = request.url.slice('/graph'.length).split('?');
+            const result = await route(request, path, new URLSearchParams(query), readJson);
             if (!result.bytes) {
                 return json(200, result);
             }
@@ -260,7 +377,7 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
 
     const safely = (handler) => (...args) => Promise.resolve(handler(...args)).catch((error) => console.error('CRM bridge:', error.message));
 
-    return { handle, onMessage: safely(onMessage), onReaction: safely(onReaction), onAck };
+    return { handle, hasMenu, forgetMenu: (number) => menus.delete(digits(number)), onMessage: safely(onMessage), onReaction: safely(onReaction), onAck };
 }
 
 module.exports = { createCrm, derive, PHONE_ID, ACCOUNT_ID };

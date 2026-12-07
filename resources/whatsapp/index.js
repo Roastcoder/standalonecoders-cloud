@@ -104,9 +104,8 @@ async function send(to, content, options = {}) {
     return { message, number: id.server === 'c.us' ? id.user : number };
 }
 
-const crm = createCrm({ client, MessageMedia, secret: SECRET, webhookUrl: CRM_WEBHOOK_URL, state: () => ({ state, me }), send, numberOf });
+const crm = createCrm({ client, MessageMedia, secret: SECRET, webhookUrl: CRM_WEBHOOK_URL, state: () => ({ state, me }), send, numberOf, templatesFile: '/data/crm-templates.json' });
 if (CRM_WEBHOOK_URL) {
-    client.on('message_create', crm.onMessage);
     client.on('message_reaction', crm.onReaction);
     client.on('message_ack', crm.onAck);
 }
@@ -114,14 +113,39 @@ if (CRM_WEBHOOK_URL) {
 // Files people send (documents and photos), kept for 15 minutes so the app can fetch the one it needs from GET /media/<id>.
 const media = new Map();
 const MEDIA_TYPES = ['document', 'image'];
+// The app never reads these, so they can go to the CRM without asking it.
+const CRM_ONLY_TYPES = ['audio', 'ptt', 'video', 'sticker', 'location'];
 const MAX_MEDIA_BYTES = 15 * 1024 * 1024;
 
 // message_create also fires for messages sent from the linked phone, so the owner can use "Message yourself".
 const mask = (id) => '…' + String(id || '').split('@')[0].slice(-4) + (String(id).includes('@lid') ? '@lid' : '');
 
+/** Posts a message to the app. Tries again while the app restarts: it handles each message id only once. */
+async function askApp(body) {
+    for (let attempt = 1; ; attempt++) {
+        const response = await fetch(WEBHOOK_URL, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Whatsapp-Secret': SECRET },
+            body: JSON.stringify(body),
+            signal: AbortSignal.timeout(30_000),
+        }).catch((error) => error);
+        const retry = response instanceof Error || response.status >= 500 || response.status === 429;
+        if (!retry) {
+            return response;
+        }
+        if (attempt === 6) {
+            throw response instanceof Error ? response : new Error(`HTTP ${response.status}`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10_000));
+    }
+}
+
 client.on('message_create', async (message) => {
     console.log('Event:', message.type, message.fromMe ? 'own' : 'incoming', 'from', mask(message.from), 'to', mask(message.to));
     const isMedia = MEDIA_TYPES.includes(message.type) && message.hasMedia && !message.fromMe;
+    if (CRM_WEBHOOK_URL && CRM_ONLY_TYPES.includes(message.type)) {
+        return crm.onMessage(message);
+    }
     if ((message.type !== 'chat' && !isMedia) || message.from.endsWith('@g.us') || message.from === 'status@broadcast' || !WEBHOOK_URL) {
         return;
     }
@@ -152,13 +176,13 @@ client.on('message_create', async (message) => {
                 file = { id, mimetype: download.mimetype, filename: download.filename || null, size };
             }
         }
-        const response = await fetch(WEBHOOK_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Whatsapp-Secret': SECRET },
-            // A photo or document comes with its caption as the body.
-            body: JSON.stringify({ id: message.id._serialized, number: number || '', body: isMedia ? (message.body || '') : message.body, media: file }),
-        });
+        // A photo or document comes with its caption as the body.
+        const response = await askApp({ id: message.id._serialized, number: number || '', body: message.body || '', media: file, crm_menu: crm.hasMenu(number) });
         console.log('Forwarded a message from', number ? '…' + String(number).slice(-4) : 'unknown', message.fromMe ? '(own chat)' : '', '->', response.status);
+        // Only messages the app leaves to the CRM, so passwords and OTPs for its own bots stay out of it.
+        if (CRM_WEBHOOK_URL && response.ok && (await response.json()).crm === true) {
+            await crm.onMessage(message);
+        }
     } catch (error) {
         console.error('Could not forward a message:', error.message);
     }
@@ -214,6 +238,7 @@ http.createServer(async (request, response) => {
             } else {
                 await send(to, String(text || ''));
             }
+            crm.forgetMenu(to);
             return reply(response, 200, { sent: true });
         }
         if (request.method === 'GET' && request.url.startsWith('/media/')) {

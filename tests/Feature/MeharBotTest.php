@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\AiWhatsappReplyJob;
 use App\Jobs\GuestAssistantJob;
 use App\Jobs\MeharBotJob;
 use App\Jobs\SendWhatsappMessageJob;
@@ -8,6 +9,7 @@ use App\Models\AiSettings;
 use App\Models\InstanceSettings;
 use App\Models\User;
 use App\Services\AiAssistant;
+use App\Services\CrmServer;
 use App\Services\MeharBot;
 use App\Services\WhatsappGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -77,7 +79,7 @@ it('searches loan files, opens one and sends its PDF', function () {
 
     ($this->bot)()->handle('1');
     expect(($this->bot)()->handle('Ravi')[0])->toContain('1. ML-7 · Ravi · RJ14AB1234 · Disbursed');
-    expect(($this->bot)()->handle('1')[0])->toContain('*Loan amount:* ₹5,00,000')->toContain('*1* Loan PDF');
+    expect(($this->bot)()->handle('1')[0])->toContain('*Loan amount:* ₹5,00,000')->toContain('1️⃣ Loan PDF');
     $file = ($this->bot)()->handle('1')[0];
     expect($file['file'])->toBe('%PDF-1.4')->and($file['filename'])->toBe('Loan-ML-7.pdf');
     Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/api/pdf/loan/7') && $r->hasHeader('Authorization', 'Bearer tok-1'));
@@ -191,9 +193,9 @@ it('takes a loan or vehicle number typed straight in, and rc/challan/payment com
         'mehar.test/api/payments/applications' => Http::response([['id' => 3, 'loan_number' => 'MEHCAR0737', 'amount' => 1000]]),
     ]);
 
-    expect(($this->bot)()->handle('MEHCAR0737')[0])->toContain('What do you want for *MEHCAR0737*?')->toContain('*2* Loan PDF');
+    expect(($this->bot)()->handle('MEHCAR0737')[0])->toContain('What do you want for *MEHCAR0737*?')->toContain('2️⃣ Loan PDF');
     expect(($this->bot)()->handle('1')[0])->toContain('Loan file MEHCAR0737');
-    expect(($this->bot)()->handle('RJ31UA4510')[0])->toContain('*2* RC details')->toContain('*3* Challan check');
+    expect(($this->bot)()->handle('RJ31UA4510')[0])->toContain('2️⃣ RC details')->toContain('3️⃣ Challan check');
     expect(($this->bot)()->handle('2')[0])->toContain('*Owner:* JAYGOPAL');
     expect(($this->bot)()->handle('rc RJ31UA4510')[0])->toContain('*Owner:* JAYGOPAL');
     expect(($this->bot)()->handle('payment MEHCAR0737')[0])->toContain('Payment applications');
@@ -210,7 +212,7 @@ it('lets an approver approve a payment with remarks, and hides that from others'
     foreach (['4', 'MEHCAR0737'] as $message) {
         ($this->bot)()->handle($message);
     }
-    expect(($this->bot)()->handle('1')[0])->toContain('*3* Approve');
+    expect(($this->bot)()->handle('1')[0])->toContain('3️⃣ Approve');
     expect(($this->bot)()->handle('3')[0])->toContain('send your remarks');
     expect(($this->bot)()->handle('Checked, OK')[0])->toContain('Done: approve');
     Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/manager-action') && $r['action'] === 'approve' && $r['remarks'] === 'Checked, OK');
@@ -218,7 +220,7 @@ it('lets an approver approve a payment with remarks, and hides that from others'
     $session = Cache::get('mehar-bot:919000000001');
     Cache::put('mehar-bot:919000000001', [...$session, 'role' => 'sales'], 60);
     ($this->bot)()->handle('payment MEHCAR0737');
-    expect(($this->bot)()->handle('1')[0])->toContain('*2* All fields')->not->toContain('Approve');
+    expect(($this->bot)()->handle('1')[0])->toContain('2️⃣ All fields')->not->toContain('Approve');
     expect(($this->bot)()->handle('3')[0])->toContain('Pick a number');
 });
 
@@ -235,24 +237,24 @@ it('shows each role its own menu, queue and summary', function () {
     $role = fn (string $role) => Cache::put('mehar-bot:919000000001', [...Cache::get('mehar-bot:919000000001'), 'role' => $role, 'step' => 'menu'], 60);
 
     // A manager without an approval stage: no queue.
-    expect(($this->bot)()->handle('menu')[0])->toContain('👔 Manager desk')->toContain('👤 Asha · Manager')->toContain('*1* 📁 Loan files · CIBIL')->toContain('*3* 📊 My summary')->not->toContain('Waiting for me');
+    expect(($this->bot)()->handle('menu')[0])->toContain('👔 Manager desk')->toContain('👤 Asha · Manager')->toContain('1️⃣ Loan files · CIBIL')->toContain('3️⃣ My summary')->not->toContain('Waiting for me');
     expect(($this->bot)()->handle('3')[0])->toContain('Loan files: *40* · active *12*')->toContain('Disbursed: *₹5,00,000*')->toContain('Disbursed: 28');
 
     $role('rbm');
-    expect(($this->bot)()->handle('menu')[0])->toContain('🧭 RBM desk')->toContain('*1* ✅ Payments to approve')->toContain('*2* 📁 Loan files');
+    expect(($this->bot)()->handle('menu')[0])->toContain('🧭 RBM desk')->toContain('1️⃣ Payments to approve')->toContain('2️⃣ Loan files');
     expect(($this->bot)()->handle('1')[0])->toContain('Waiting for you')->toContain('MEHCAR0737')->not->toContain('MEHCAR0800');
 
     $role('accountant');
-    expect(($this->bot)()->handle('menu')[0])->toContain('🧾 Accounts desk')->toContain('*1* ✅ Payments to process')->toContain('*2* 💳 Payment applications')->not->toContain('CIBIL');
+    expect(($this->bot)()->handle('menu')[0])->toContain('🧾 Accounts desk')->toContain('1️⃣ Payments to process')->toContain('2️⃣ Payment applications')->not->toContain('CIBIL');
     expect(($this->bot)()->handle('1')[0])->toContain('MEHCAR0800')->not->toContain('MEHCAR0737');
     $role('accountant');
     expect(($this->bot)()->handle('4')[0])->toContain('Voucher to make: *2*');
 
     $role('sales');
-    expect(($this->bot)()->handle('menu')[0])->toContain('🚀 Sales desk')->toContain('*1* 📁 Loan files')->not->toContain('✅')->not->toContain('CIBIL');
+    expect(($this->bot)()->handle('menu')[0])->toContain('🚀 Sales desk')->toContain('1️⃣ Loan files')->not->toContain('✅')->not->toContain('CIBIL');
 
     $role('bank');
-    expect(($this->bot)()->handle('menu')[0])->toContain('🏦 Bank desk')->toContain('*2* 📊 My summary')->not->toContain('RC search');
+    expect(($this->bot)()->handle('menu')[0])->toContain('🏦 Bank desk')->toContain('2️⃣ My summary')->not->toContain('RC search');
 });
 
 it('understands chat as well as the menu', function () {
@@ -296,9 +298,9 @@ it('shows saved CIBIL reports to managers only, without pulling new ones', funct
         'mehar.test/uploads/credit-reports/r.pdf' => Http::response('%PDF', 200, ['Content-Type' => 'application/pdf']),
     ]);
 
-    expect(($this->bot)()->handle('MEHCAR0737')[0])->toContain('*5* CIBIL reports');
-    expect(($this->bot)()->handle('1')[0])->toContain('*6* CIBIL reports');
-    expect(($this->bot)()->handle('6')[0])->toContain('*1* CIBIL · Score 742 · JAYGOPAL · 01 Oct 2026');
+    expect(($this->bot)()->handle('MEHCAR0737')[0])->toContain('5️⃣ CIBIL reports');
+    expect(($this->bot)()->handle('1')[0])->toContain('6️⃣ CIBIL reports');
+    expect(($this->bot)()->handle('6')[0])->toContain('1️⃣ CIBIL · Score 742 · JAYGOPAL · 01 Oct 2026');
     expect(($this->bot)()->handle('1')[0]['filename'])->toBe('CIBIL-MEHCAR0737-1.pdf');
     Http::assertNotSent(fn (Request $r) => str_contains($r->url(), 'credit-report') && $r->method() === 'POST');
 
@@ -344,4 +346,31 @@ it('chats normally with Yogii and remembers the last messages', function () {
     expect(($this->bot)()->handle('ek joke sunao')[0])->toBe('Haha, sure!');
     ($this->bot)()->handle('aur ek');
     Http::assertSent(fn (Request $r) => ! isset($r['format']) && collect($r['messages'])->pluck('content')->contains('ek joke sunao') && collect($r['messages'])->last()['content'] === 'aur ek');
+});
+
+it('leaves CRM contacts to the CRM, but never logins, OTPs or root numbers', function () {
+    Queue::fake();
+    User::factory()->create(['id' => 0]);
+    $crm = Mockery::mock(CrmServer::class);
+    $crm->shouldReceive('hasContact')->andReturnUsing(fn (string $number) => in_array($number, ['919000000001', '919000000009'], true));
+    app()->instance(CrmServer::class, $crm);
+    AiSettings::current()->update(['whatsapp_secret' => str_repeat('s', 48), 'whatsapp_root_numbers' => '+919000000009']);
+    $send = fn (string $number, string $body, array $extra = []) => $this->postJson(route('webhooks.whatsapp'), ['id' => fake()->uuid(), 'number' => $number, 'body' => $body, ...$extra], ['X-Whatsapp-Secret' => str_repeat('s', 48)])->assertOk()->json('crm');
+
+    expect($send('919000000001', 'I need a website'))->toBeTrue()
+        ->and($send('919000000001', '1', ['crm_menu' => true]))->toBeTrue();
+    Queue::assertNothingPushed();
+
+    expect($send('919000000001', 'login'))->toBeNull()
+        ->and($send('919000000001', '1'))->toBeNull()
+        ->and($send('919000000002', '1', ['crm_menu' => true]))->toBeNull();
+    Queue::assertPushed(MeharBotJob::class, 3);
+
+    Cache::put('mehar-bot:919000000001', ['step' => 'otp'], 60);
+    expect($send('919000000001', '123456', ['crm_menu' => true]))->toBeNull()
+        ->and($send('919000000009', 'unlock secret'))->toBeNull()
+        ->and($send('919000000002', 'hello'))->toBeNull();
+    Queue::assertPushed(MeharBotJob::class, 4);
+    Queue::assertPushed(AiWhatsappReplyJob::class, 1);
+    Queue::assertPushed(GuestAssistantJob::class, 1);
 });

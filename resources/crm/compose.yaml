@@ -190,6 +190,11 @@ services:
       META_API_BASE_URL: http://coolify-whatsapp:3000/graph
       AUTOMATION_CRON_SECRET: ${CRON_SECRET}
       WHATSAPP_KNOWN_CONTACTS_ONLY: "true"
+      # Yogii (the coolify-ollama container) runs on the CPU: short context, no thinking, and time to load.
+      AI_PROVIDER_ALLOWED_PRIVATE_HOSTS: coolify-ollama
+      AI_REQUEST_TIMEOUT_MS: "120000"
+      AI_CONTEXT_MESSAGE_LIMIT: "4"
+      AI_REASONING_EFFORT: none
     networks: [private, coolify]
     healthcheck:
       test: wget -q --spider http://127.0.0.1:3000/login
