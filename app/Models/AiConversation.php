@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Fork-only: one chat with the AI assistant, in the web app (channel_id = user id) or on WhatsApp (channel_id = phone).
+ * Fork-only: one chat with the AI assistant, on WhatsApp (channel_id = phone).
  * `messages` holds the Claude API messages exactly as sent, so thinking blocks go back unchanged.
  */
 class AiConversation extends Model

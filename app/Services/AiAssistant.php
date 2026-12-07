@@ -18,10 +18,10 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
 /**
- * Fork-only: Claude as an operator for this instance, used by the AI page and the WhatsApp agent.
+ * Fork-only: Claude as an operator for this instance, used by the WhatsApp agent.
  *
  * Instance admins: reading (list, logs) runs at once; every change or command waits for a YES. On WhatsApp it
- * also needs the chat unlocked with the access password (the web app already has a login). The password is
+ * also needs the chat unlocked with the access password. The password is
  * checked here and never sent to Claude. Everyone else (employees) only gets the dashboard data of their teams.
  */
 class AiAssistant
@@ -82,7 +82,7 @@ class AiAssistant
 
         if ($pending) {
             $approved = (bool) preg_match('/^(yes|y|confirm|allow|ok|run it)[.!]?$/i', $text);
-            if ($approved && $this->needsPassword($conversation) && ! $conversation->isUnlocked()) {
+            if ($approved && ! $conversation->isUnlocked()) {
                 return 'Locked. First send: unlock <your access password>. Then reply YES.';
             }
             // An action picked from the menu runs without the AI.
@@ -320,7 +320,7 @@ class AiAssistant
         $conversation->update(['pending_action' => ['results' => [], 'calls' => [['id' => 'menu', 'name' => $tool, 'input' => ['uuid' => $uuid]]], 'menu' => true]]);
         $verb = ['restart_application' => 'Restart', 'deploy_application' => 'Redeploy', 'stop_application' => 'Stop'][$tool];
 
-        return "{$verb} *{$name}*?\n".($this->needsPassword($conversation) && ! $conversation->isUnlocked()
+        return "{$verb} *{$name}*?\n".(! $conversation->isUnlocked()
             ? 'To allow, send: unlock <your access password>, then reply YES.'
             : 'Reply YES to allow, or NO.');
     }
@@ -332,12 +332,6 @@ class AiAssistant
             ->filter(fn (string $line) => str_contains(preg_replace('/[^a-z0-9]/', '', strtolower(Str::between($line, ' ', ': '))), $wanted));
 
         return $matches->isEmpty() ? null : $matches->implode("\n");
-    }
-
-    /** Actions from WhatsApp need the access password; the web app is behind a login already. */
-    private function needsPassword(AiConversation $conversation): bool
-    {
-        return $conversation->channel === 'whatsapp';
     }
 
     private function unlock(AiConversation $conversation, string $password): string
@@ -419,7 +413,7 @@ class AiAssistant
                 $lead = $this->text($response);
 
                 return trim($lead."\n\n".'The AI wants to:'."\n".$this->describe($guarded)."\n\n"
-                    .($this->needsPassword($conversation) && ! $conversation->isUnlocked() ? 'To allow, send: unlock <your access password>, then reply YES.' : 'Reply YES to allow, or NO.'));
+                    .(! $conversation->isUnlocked() ? 'To allow, send: unlock <your access password>, then reply YES.' : 'Reply YES to allow, or NO.'));
             }
 
             $messages[] = ['role' => 'user', 'content' => $results];
@@ -487,7 +481,7 @@ class AiAssistant
 
     private function systemPrompt(AiConversation $conversation): string
     {
-        $channel = $conversation->channel === 'whatsapp' ? 'WhatsApp, so keep replies short and use plain text, no markdown tables' : 'the StandaloneCoders Cloud web app';
+        $channel = 'WhatsApp, so keep replies short and use plain text, no markdown tables';
 
         if (! $this->admin) {
             return <<<PROMPT
@@ -682,16 +676,5 @@ class AiAssistant
         }
 
         return $path;
-    }
-
-    /** Public entry for the code editor, which uses the same team and gate checks. */
-    public function readServerFile(User $user, string $serverUuid, string $path): string
-    {
-        return $this->readFile($user, $serverUuid, $path);
-    }
-
-    public function writeServerFile(User $user, string $serverUuid, string $path, string $content): string
-    {
-        return $this->writeFile($user, $serverUuid, $path, $content);
     }
 }

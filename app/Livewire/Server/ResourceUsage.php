@@ -28,7 +28,6 @@ class ResourceUsage extends Component
         'coolify-whatsapp' => 'WhatsApp',
         'coolify-mail' => 'Mail server',
         'coolify-webmail' => 'Webmail',
-        'coolify-vscode' => 'VS Code',
         'coolify-crm' => 'CRM',
         'coolify-crm-db' => 'CRM database',
         'coolify-crm-auth' => 'CRM logins',

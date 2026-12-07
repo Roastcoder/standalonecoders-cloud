@@ -3,25 +3,20 @@
 use App\Jobs\AiWhatsappReplyJob;
 use App\Jobs\GuestAssistantJob;
 use App\Jobs\SendWhatsappMessageJob;
-use App\Livewire\Ai\Editor as CodePage;
-use App\Livewire\Ai\Index as AiPage;
 use App\Livewire\Settings\AiAssistant as AiSettingsPage;
 use App\Models\AiConversation;
 use App\Models\AiSettings;
-use App\Models\Application;
-use App\Models\Environment;
 use App\Models\InstanceSettings;
-use App\Models\Project;
 use App\Models\Server;
 use App\Models\Team;
 use App\Models\User;
 use App\Notifications\Channels\WhatsappChannel;
 use App\Services\AiAssistant;
-use App\Services\VscodeServer;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Once;
 use Livewire\Livewire;
 
@@ -49,9 +44,9 @@ function claudeText(string $text): array
     return ['stop_reason' => 'end_turn', 'content' => [['type' => 'text', 'text' => $text]]];
 }
 
-function conversationFor(User $user, bool $readOnly = false, string $channel = 'whatsapp'): AiConversation
+function conversationFor(User $user, bool $readOnly = false): AiConversation
 {
-    return AiConversation::query()->create(['user_id' => $user->id, 'channel' => $channel, 'channel_id' => $channel === 'web' ? (string) $user->id : (string) $user->phone, 'messages' => [], 'read_only' => $readOnly]);
+    return AiConversation::query()->create(['user_id' => $user->id, 'channel' => 'whatsapp', 'channel_id' => (string) $user->phone, 'messages' => [], 'read_only' => $readOnly]);
 }
 
 it('holds WhatsApp actions until the access password and a YES, and never sends the password to Claude', function () {
@@ -71,21 +66,6 @@ it('holds WhatsApp actions until the access password and a YES, and never sends 
     Http::assertNotSent(fn (Request $request) => str_contains($request->body(), 'open-sesame-42'));
     // The command was run after the YES (it fails here: no such server) and its result went back to Claude.
     Http::assertSent(fn (Request $request) => str_contains($request->body(), '"tool_use_id":"toolu_1"'));
-});
-
-it('asks the web app only for a YES, but WhatsApp also for the password', function () {
-    Http::fakeSequence('api.anthropic.com/*')
-        ->push(claudeToolCall('deploy_application', ['uuid' => 'missing']))
-        ->push(claudeText('Could not find it.'))
-        ->push(claudeToolCall('deploy_application', ['uuid' => 'missing']));
-    $web = conversationFor($this->admin, channel: 'web');
-    $whatsapp = conversationFor($this->admin);
-    $assistant = new AiAssistant;
-
-    expect($assistant->handle($web, 'deploy my app'))->toContain('Reply YES')
-        ->and($assistant->handle($web->refresh(), 'yes'))->toBe('Could not find it.')
-        ->and($assistant->handle($whatsapp, 'deploy my app'))->toContain('unlock <your access password>')
-        ->and($assistant->handle($whatsapp->refresh(), 'yes'))->toContain('Locked');
 });
 
 it('tells Claude when the user does not allow an action', function () {
@@ -141,12 +121,11 @@ it('sends WhatsApp notifications only for teams with an instance admin', functio
     expect(WhatsappChannel::isEnabledFor($this->rootTeam))->toBeFalse();
 });
 
-it('keeps the AI pages to instance admins and never shows the saved key', function () {
+it('keeps the AI settings to instance admins and never shows the saved key', function () {
     Http::fake(['coolify-whatsapp:3000/*' => Http::response([], 500)]);
 
     $this->actingAs($this->employee)->withSession(['currentTeam' => $this->employeeTeam]);
     Livewire::test(AiSettingsPage::class)->assertRedirect(route('dashboard'));
-    Livewire::test(AiPage::class)->assertRedirect(route('dashboard'));
 
     $this->actingAs($this->admin)->withSession(['currentTeam' => $this->rootTeam]);
     Livewire::test(AiSettingsPage::class)
@@ -160,6 +139,10 @@ it('keeps the AI pages to instance admins and never shows the saved key', functi
     expect(AiSettings::current()->api_key)->toBe('test-key');
 });
 
+it('has no AI or Code page', function () {
+    expect(Route::has('ai.index') || Route::has('ai.editor') || Route::has('vscode.auth'))->toBeFalse();
+});
+
 it('opens the settings page on a fresh install', function () {
     Http::fake(['coolify-whatsapp:3000/*' => Http::response([], 500)]);
     AiSettings::query()->delete();
@@ -168,28 +151,13 @@ it('opens the settings page on a fresh install', function () {
     Livewire::test(AiSettingsPage::class)->assertOk()->assertSet('model', 'claude-opus-5-5');
 });
 
-it('lets only logged-in instance admins through to VS Code', function () {
-    $this->get('/vscode-auth')->assertUnauthorized();
-    // Traefik only lets a 2xx through; other middleware may answer a redirect instead.
-    expect($this->actingAs($this->employee)->get('/vscode-auth')->status())->not->toBeBetween(200, 299);
-    $this->actingAs($this->admin)->get('/vscode-auth')->assertNoContent();
-});
-
-it('routes VS Code behind the admin check', function () {
-    $route = app(VscodeServer::class)->proxyRoute('app.example.com');
-
-    expect($route)->toContain('Host(`app.example.com`) && PathPrefix(`/vscode`)')
-        ->toContain('address: http://coolify:8080/vscode-auth')
-        ->toContain('- sc-vscode-auth');
-});
-
 it('runs the local model in Ollama without an API key, with thinking off', function () {
     AiSettings::current()->update(['api_key' => null, 'model' => 'local:qwen3:1.7b']);
     Http::fake(['coolify-ollama:11434/*' => Http::response(claudeText('All apps are up.'))]);
     $assistant = new AiAssistant;
 
     expect($assistant->isConfigured())->toBeTrue()
-        ->and($assistant->handle(conversationFor($this->admin, channel: 'web'), 'are my apps fine?'))->toBe('All apps are up.');
+        ->and($assistant->handle(conversationFor($this->admin), 'are my apps fine?'))->toBe('All apps are up.');
     Http::assertSent(fn (Request $request) => $request->url() === 'http://coolify-ollama:11434/v1/messages'
         && $request['model'] === 'qwen3:1.7b' && $request['thinking'] === ['type' => 'disabled'] && ! $request->hasHeader('x-api-key'));
     Http::assertNotSent(fn (Request $request) => str_contains($request->url(), 'anthropic.com'));
@@ -201,7 +169,7 @@ it('answers plain chat on a local model fast, without tools, and keeps server qu
         'coolify-ollama:11434/api/chat' => Http::response(['message' => ['content' => 'Hi! I am Yogii.']]),
         'coolify-ollama:11434/v1/messages' => Http::response(claudeText('Everything is running.')),
     ]);
-    $conversation = conversationFor($this->admin, channel: 'whatsapp');
+    $conversation = conversationFor($this->admin);
 
     expect((new AiAssistant)->handle($conversation, 'kya haal hai bhai'))->toBe('Hi! I am Yogii.')
         ->and((new AiAssistant)->handle($conversation->fresh(), 'is the backend down?'))->toBe('Everything is running.')
@@ -271,23 +239,6 @@ it('answers a resource name with its real status, without the AI', function () {
     expect($statusOf('standalonecoder'))->toBe('app standalone-coders: running:healthy')
         ->and($statusOf('mehardvr'))->toBe('app mehar-dvr-backend: exited')
         ->and($statusOf('running'))->toBeNull();
-});
-
-it('opens a picked app in VS Code and falls back to all files', function () {
-    $environment = Environment::factory()->create(['project_id' => Project::factory()->create(['team_id' => $this->rootTeam->id])->id]);
-    $application = Application::factory()->create(['environment_id' => $environment->id, 'name' => 'Shop API']);
-    $vscode = Mockery::mock(VscodeServer::class)->makePartial();
-    $vscode->shouldReceive('isRunning')->andReturnTrue();
-    $vscode->shouldReceive('openProject')->once()->withArgs(fn (Application $app) => $app->is($application))->andReturn('/root/projects/shop-api-abc123');
-    app()->instance(VscodeServer::class, $vscode);
-
-    Livewire::actingAs($this->admin)->test(CodePage::class)
-        ->assertSee('Shop API')
-        ->set('project', $application->uuid)->call('openProject')
-        ->assertSet('folder', '/root/projects/shop-api-abc123')
-        ->assertSee('/vscode/?folder='.rawurlencode('/root/projects/shop-api-abc123'), false)
-        ->set('project', '')->call('openProject')
-        ->assertSet('folder', VscodeServer::ALL_FILES);
 });
 
 it('lets Yogii chat with unknown senders and passes their messages to the owner', function () {

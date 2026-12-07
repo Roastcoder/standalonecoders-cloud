@@ -25,12 +25,9 @@ use App\Http\Controllers\TeamAvatarController;
 use App\Http\Controllers\UploadController;
 use App\Http\Controllers\WebmailController;
 use App\Http\Controllers\WebmailPasswordController;
-use App\Http\Middleware\DecideWhatToDoWithUser;
 use App\Http\Middleware\UseSessionTeamApiToken;
 use App\Livewire\Admin\Index as AdminIndex;
 use App\Livewire\Ai\Crm as AiCrm;
-use App\Livewire\Ai\Editor as AiEditor;
-use App\Livewire\Ai\Index as AiIndex;
 use App\Livewire\Analytics;
 use App\Livewire\Boarding\Index as BoardingIndex;
 use App\Livewire\CustomUpgrade;
@@ -169,9 +166,6 @@ Route::middleware('guest')->group(function () {
 });
 Route::get('/realtime', [Controller::class, 'realtime_test'])->middleware('auth');
 Route::get('/verify', [Controller::class, 'verify'])->middleware('auth')->name('verify.email');
-// Fork-only: Traefik asks this before every request to VS Code (App\Services\VscodeServer). Instance admins only.
-Route::get('/vscode-auth', fn () => response()->noContent(auth()->user()?->isInstanceAdmin() ? 204 : 401))
-    ->withoutMiddleware(DecideWhatToDoWithUser::class)->name('vscode.auth');
 Route::get('/email/verify/{id}/{hash}', [Controller::class, 'email_verify'])->middleware(['auth'])->name('verify.verify');
 Route::get('/auth/link', [Controller::class, 'link'])->name('auth.link');
 Route::post('/auth/link', [Controller::class, 'acceptLink'])->middleware('throttle:magic-link')->name('auth.link.accept');
@@ -328,8 +322,6 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('/settings/mail-server', MailServer::class)->name('settings.mail-server');
         // Fork-only: AI assistant and WhatsApp gateway.
         Route::get('/settings/ai', SettingsAiAssistant::class)->name('settings.ai');
-        Route::get('/ai', AiIndex::class)->name('ai.index');
-        Route::get('/code', AiEditor::class)->name('ai.editor');
         Route::get('/crm', AiCrm::class)->name('ai.crm');
         Route::get('/settings/oauth', SettingsOauth::class)->name('settings.oauth');
         Route::get('/settings/oauth/{provider}', SettingsOauth::class)

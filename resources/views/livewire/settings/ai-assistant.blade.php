@@ -7,10 +7,9 @@
         <div class="application-settings-form mx-auto flex w-full max-w-none min-w-0 flex-col gap-6">
             <form wire:submit="save">
                 <x-application.settings-section title="AI assistant"
-                    description="The AI manages this instance from the AI page and from WhatsApp. Reading is instant; every change or command asks for YES first. On WhatsApp it also needs the access password.">
+                    description="The AI manages this instance from WhatsApp. Reading is instant; every change or command needs the access password and a YES.">
                     <x-slot:actions>
                         <x-forms.button type="submit">Save</x-forms.button>
-                        <a href="{{ route('ai.index') }}" class="button" {{ wireNavigate() }}>Open AI</a>
                     </x-slot:actions>
 
                     <div class="grid gap-4 lg:grid-cols-2">
