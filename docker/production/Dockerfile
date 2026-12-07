@@ -204,6 +204,7 @@ COPY --chown=www-data:www-data templates ./templates
 COPY --chown=www-data:www-data resources/views ./resources/views
 # Fork-only: the built-in WhatsApp gateway, built on the host by App\Services\WhatsappGateway.
 COPY --chown=www-data:www-data resources/whatsapp ./resources/whatsapp
+COPY --chown=www-data:www-data resources/crm ./resources/crm
 COPY --chown=www-data:www-data artisan artisan
 COPY --chown=www-data:www-data openapi.yaml ./openapi.yaml
 COPY --chown=www-data:www-data changelogs/ ./changelogs/
