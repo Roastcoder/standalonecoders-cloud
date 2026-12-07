@@ -56,7 +56,7 @@
             <ul class="list-disc pl-5">
                 <li>Everyone who writes to your number appears in the CRM with their number, from now on. Groups and older chats do not.</li>
                 <li>Replies you send from your phone, and automatic replies from this panel, do not show in the CRM.</li>
-                <li>The CRM answers them, not this panel's assistant. Your own numbers and this panel's users stay with the assistant. The loan bot's "login" works for everyone, and its passwords and OTPs never reach the CRM.</li>
+                <li>The CRM answers them, not this panel's assistant. Chats the panel answers itself, such as the video menu, only show there. The loan bot's "login" works for everyone, and its passwords and OTPs never reach the CRM.</li>
                 <li>Templates are sent as normal messages, a few seconds apart. Keep broadcasts small: WhatsApp blocks numbers that send in bulk.</li>
             </ul>
         </div>

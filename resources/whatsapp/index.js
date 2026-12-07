@@ -108,7 +108,7 @@ const crm = createCrm({ client, MessageMedia, secret: SECRET, webhookUrl: CRM_WE
 if (CRM_WEBHOOK_URL) {
     client.on('message_reaction', async (reaction) => {
         const number = reaction.id.fromMe ? null : await numberOf(reaction.senderId).catch(() => null);
-        if (number && await isForCrm({ id: reaction.id._serialized, number, body: '' }).catch(() => false)) {
+        if (number && await crmAnswer({ id: reaction.id._serialized, number, body: '' }).catch(() => null)) {
             await crm.onReaction(reaction);
         }
     });
@@ -145,11 +145,11 @@ async function askApp(body) {
     }
 }
 
-/** Only messages the app leaves to the CRM go there, so passwords and OTPs for its own bots stay out of it. */
-async function isForCrm(body) {
+/** Asks the app about a message: the CRM should "answer" it, only "show" it, or (null) never see it, such as passwords and OTPs. */
+async function crmAnswer(body) {
     const response = await askApp(body);
     console.log('Forwarded a message from', body.number ? '…' + String(body.number).slice(-4) : 'unknown', '->', response.status);
-    return Boolean(CRM_WEBHOOK_URL) && response.ok && (await response.json()).crm === true;
+    return CRM_WEBHOOK_URL && response.ok ? (await response.json()).crm ?? null : null;
 }
 
 client.on('message_create', async (message) => {
@@ -187,9 +187,9 @@ client.on('message_create', async (message) => {
             }
         }
         // A photo or document comes with its caption as the body.
-        const forCrm = await isForCrm({ id: message.id._serialized, number: number || '', body: crmOnly ? '' : (message.body || ''), media: file, crm_menu: crm.hasMenu(number) });
-        if (forCrm) {
-            await crm.onMessage(message);
+        const answer = await crmAnswer({ id: message.id._serialized, number: number || '', body: crmOnly ? '' : (message.body || ''), media: file, crm_menu: crm.hasMenu(number) });
+        if (answer) {
+            await crm.onMessage(message, answer === 'show');
         }
     } catch (error) {
         console.error('Could not forward a message:', error.message);

@@ -124,12 +124,11 @@ it('ships every resource folder the services read in the production image', func
     expect($dockerfile)->toContain('resources/crm ./resources/crm')->toContain('resources/whatsapp ./resources/whatsapp');
 });
 
-it('knows who is a CRM contact, and nobody when the CRM is off', function () {
-    Http::fake(['coolify-crm-rest:3000/contacts*' => Http::sequence()->push([['id' => 'c1']])->push([])->push('down', 500)]);
+it('takes messages only while it is up and has the linked number', function () {
+    Http::fake(['coolify-crm-rest:3000/whatsapp_config*' => Http::sequence()->push([['id' => 'c1']])->push([])->push('down', 500)]);
     $crm = crmWithEnv(['SERVICE_KEY' => 'service']);
 
-    expect($crm->hasContact('+91 90000 00001'))->toBeTrue()
-        ->and($crm->hasContact('919000000002'))->toBeFalse()
-        ->and($crm->hasContact('919000000001'))->toBeNull();
-    Http::assertSent(fn ($request) => $request['phone_normalized'] === 'eq.919000000001' && $request->hasHeader('Authorization', 'Bearer service'));
+    expect($crm->isReachable())->toBeTrue()
+        ->and($crm->isReachable())->toBeFalse()
+        ->and($crm->isReachable())->toBeFalse();
 });

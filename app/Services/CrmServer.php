@@ -101,17 +101,16 @@ class CrmServer
         $this->connectWhatsapp($env, (string) $response->json('id'));
     }
 
-    /** Whether this number is in the CRM's contacts. Null when the CRM is off, so the panel answers as it would without it. */
-    public function hasContact(string $number): ?bool
+    /** Whether the CRM is up and can take a message. When it is not, the panel answers as it would without it. */
+    public function isReachable(): bool
     {
         try {
             $key = Crypt::decryptString(Cache::remember('crm-service-key', now()->addMinutes(10), fn () => Crypt::encryptString($this->env()['SERVICE_KEY'] ?? '')));
 
             return $this->api(['SERVICE_KEY' => $key])->connectTimeout(2)->timeout(5)
-                ->get('http://'.self::CONTAINER.'-rest:3000/contacts', ['select' => 'id', 'limit' => 1, 'phone_normalized' => 'eq.'.preg_replace('/\D/', '', $number)])
-                ->throw()->json() !== [];
+                ->get('http://'.self::CONTAINER.'-rest:3000/whatsapp_config', ['select' => 'id', 'limit' => 1])->throw()->json() !== [];
         } catch (\Throwable) {
-            return null;
+            return false;
         }
     }
 
