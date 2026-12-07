@@ -45,13 +45,15 @@ class WhatsappGateway
     {
         $dir = self::DIR;
         $commands = ["mkdir -p {$dir}/app {$dir}/session"];
-        foreach (['Dockerfile', 'package.json', 'index.js'] as $file) {
+        foreach (['Dockerfile', 'package.json', 'index.js', 'crm.js'] as $file) {
             $commands[] = 'printf %s '.escapeshellarg(base64_encode(file_get_contents(resource_path("whatsapp/{$file}"))))." | base64 -d > {$dir}/app/{$file}";
         }
-        $run = 'docker rm -f '.self::CONTAINER.' >/dev/null 2>&1; docker build -t '.self::IMAGE." {$dir}/app && "
+        // Build first: WhatsApp stays connected meanwhile, and keeps running if the build fails.
+        $run = 'docker build -t '.self::IMAGE." {$dir}/app && { docker rm -f ".self::CONTAINER.' >/dev/null 2>&1; '
             .'docker run -d --name '.self::CONTAINER.' --restart always --network coolify --shm-size 512m '
             .'-e SECRET='.escapeshellarg($this->secret()).' -e WEBHOOK_URL='.escapeshellarg('http://coolify:8080/webhooks/whatsapp')
-            ." -v {$dir}/session:/data ".self::IMAGE;
+            .' -e CRM_WEBHOOK_URL='.escapeshellarg('http://'.CrmServer::CONTAINER.':3000/api/whatsapp/webhook')
+            ." -v {$dir}/session:/data ".self::IMAGE.'; }';
         $commands[] = 'nohup sh -c '.escapeshellarg($run)." > {$dir}/build.log 2>&1 &";
 
         instant_remote_process($commands, $this->host());
@@ -78,6 +80,12 @@ class WhatsappGateway
         } catch (\Throwable) {
             return ['state' => 'offline', 'qr' => null, 'me' => null];
         }
+    }
+
+    /** False for a gateway that was built before the CRM existed. */
+    public function supportsCrm(): bool
+    {
+        return $this->request()->timeout(5)->get($this->url('/status'))->json('crm') === true;
     }
 
     public function isLinked(): bool

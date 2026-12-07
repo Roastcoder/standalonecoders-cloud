@@ -7,9 +7,11 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const QRCode = require('qrcode');
 const { Client, LocalAuth, MessageMedia } = require('whatsapp-web.js');
+const { createCrm } = require('./crm.js');
 
 const SECRET = process.env.SECRET || '';
 const WEBHOOK_URL = process.env.WEBHOOK_URL || '';
+const CRM_WEBHOOK_URL = process.env.CRM_WEBHOOK_URL || '';
 const PORT = Number(process.env.PORT || 3000);
 
 if (SECRET.length < 32) {
@@ -55,6 +57,38 @@ client.on('disconnected', (reason) => {
 // Texts this gateway is sending: in the owner's "Message yourself" chat they come back as messages from me.
 const outgoing = new Set();
 
+/** The phone number behind a WhatsApp id. Many senders are now hidden behind a private id (…@lid): ask WhatsApp for those. */
+async function numberOf(id) {
+    if (id.endsWith('@lid')) {
+        const [match] = await client.getContactLidAndPhone([id]).catch(() => []);
+        if (match?.pn) {
+            return String(match.pn).split('@')[0];
+        }
+    }
+    return (await client.getContactById(id)).number;
+}
+
+/** Sends a text or a file to a phone number. */
+async function send(to, content, options = {}) {
+    const number = String(to || '').replace(/\D/g, '');
+    const id = await client.getNumberId(number);
+    if (!id) {
+        throw Object.assign(new Error('This number is not on WhatsApp.'), { status: 404 });
+    }
+    const text = typeof content === 'string' ? content : String(options.caption || '');
+    outgoing.add(text);
+    setTimeout(() => outgoing.delete(text), 60_000);
+    const message = await client.sendMessage(id._serialized, content, options);
+    return { message, number: id.server === 'c.us' ? id.user : number };
+}
+
+const crm = createCrm({ client, MessageMedia, secret: SECRET, webhookUrl: CRM_WEBHOOK_URL, state: () => ({ state, me }), send, numberOf });
+if (CRM_WEBHOOK_URL) {
+    client.on('message_create', crm.onMessage);
+    client.on('message_reaction', crm.onReaction);
+    client.on('message_ack', crm.onAck);
+}
+
 // Files people send (documents and photos), kept for 15 minutes so the app can fetch the one it needs from GET /media/<id>.
 const media = new Map();
 const MEDIA_TYPES = ['document', 'image'];
@@ -83,12 +117,7 @@ client.on('message_create', async (message) => {
             }
             number = me;
         } else {
-            number = (await message.getContact()).number;
-            // WhatsApp now hides many senders behind a private id (…@lid); ask WhatsApp for the phone number behind it.
-            if (message.from.endsWith('@lid')) {
-                const [match] = await client.getContactLidAndPhone([message.from]).catch(() => []);
-                number = String(match?.pn || '').split('@')[0] || number;
-            }
+            number = await numberOf(message.from);
         }
         let file = null;
         if (isMedia) {
@@ -141,30 +170,27 @@ function readJson(request) {
 }
 
 http.createServer(async (request, response) => {
+    if (request.url.startsWith('/graph/')) {
+        return crm.handle(request, response, readJson); // Has its own token.
+    }
     if (!authorized(request)) {
         return reply(response, 401, { error: 'unauthorized' });
     }
     try {
         if (request.method === 'GET' && request.url === '/status') {
-            return reply(response, 200, { state, qr, me });
+            return reply(response, 200, { state, qr, me, crm: Boolean(CRM_WEBHOOK_URL) });
         }
         if (request.method === 'POST' && request.url === '/send') {
             if (state !== 'ready') {
                 return reply(response, 409, { error: 'WhatsApp is not linked.' });
             }
             const { to, text, file } = await readJson(request);
-            const id = await client.getNumberId(String(to || '').replace(/\D/g, ''));
-            if (!id) {
-                return reply(response, 404, { error: 'This number is not on WhatsApp.' });
-            }
-            outgoing.add(String(text || ''));
-            setTimeout(() => outgoing.delete(String(text || '')), 60_000);
             if (file && file.data) {
                 // A document (for example a PDF) with the text as its caption.
                 const attachment = new MessageMedia(String(file.mimetype || 'application/pdf'), String(file.data), String(file.filename || 'document.pdf'));
-                await client.sendMessage(id._serialized, attachment, { caption: String(text || ''), sendMediaAsDocument: true });
+                await send(to, attachment, { caption: String(text || ''), sendMediaAsDocument: true });
             } else {
-                await client.sendMessage(id._serialized, String(text || ''));
+                await send(to, String(text || ''));
             }
             return reply(response, 200, { sent: true });
         }
@@ -205,7 +231,7 @@ http.createServer(async (request, response) => {
         }
         reply(response, 404, { error: 'not found' });
     } catch (error) {
-        reply(response, 500, { error: error.message });
+        reply(response, error.status || 500, { error: error.message });
     }
 }).listen(PORT, () => console.log('WhatsApp gateway on port', PORT));
 
