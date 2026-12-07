@@ -1,7 +1,7 @@
 // Fork-only: lets the CRM (App\Services\CrmServer) use this gateway as if it were Meta's WhatsApp Cloud API.
 // The CRM calls /graph/... with a Bearer token; incoming chats, reactions and delivery ticks go to its webhook, signed
-// the way Meta signs them. The CRM keeps only messages from people who are in its contacts, so nothing is stored here
-// and files are downloaded from WhatsApp only when the CRM asks for them.
+// the way Meta signs them. Only message templates are stored here, and files are downloaded from WhatsApp only when
+// the CRM asks for them.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 

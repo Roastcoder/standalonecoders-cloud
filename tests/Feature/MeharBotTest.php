@@ -348,9 +348,10 @@ it('chats normally with Yogii and remembers the last messages', function () {
     Http::assertSent(fn (Request $r) => ! isset($r['format']) && collect($r['messages'])->pluck('content')->contains('ek joke sunao') && collect($r['messages'])->last()['content'] === 'aur ek');
 });
 
-it('leaves CRM contacts to the CRM, but never logins, OTPs or root numbers', function () {
+it('leaves everyone to the CRM, but never logins, OTPs or root numbers', function () {
     Queue::fake();
     User::factory()->create(['id' => 0]);
+    User::factory()->create()->forceFill(['phone' => '+919000000003'])->save();
     $crm = Mockery::mock(CrmServer::class);
     $crm->shouldReceive('hasContact')->andReturnUsing(fn (string $number) => in_array($number, ['919000000001', '919000000009'], true));
     app()->instance(CrmServer::class, $crm);
@@ -363,14 +364,16 @@ it('leaves CRM contacts to the CRM, but never logins, OTPs or root numbers', fun
 
     expect($send('919000000001', 'login'))->toBeNull()
         ->and($send('919000000001', '1'))->toBeNull()
-        ->and($send('919000000002', '1', ['crm_menu' => true]))->toBeNull();
+        ->and($send('919000000002', '1'))->toBeNull();
     Queue::assertPushed(MeharBotJob::class, 3);
 
     Cache::put('mehar-bot:919000000001', ['step' => 'otp'], 60);
     expect($send('919000000001', '123456', ['crm_menu' => true]))->toBeNull()
         ->and($send('919000000009', 'unlock secret'))->toBeNull()
-        ->and($send('919000000002', 'hello'))->toBeNull();
+        ->and($send('919000000002', 'hello'))->toBeTrue()
+        ->and($send('919000000002', ''))->toBeTrue()
+        ->and($send('919000000003', 'how is my app'))->toBeNull();
     Queue::assertPushed(MeharBotJob::class, 4);
-    Queue::assertPushed(AiWhatsappReplyJob::class, 1);
-    Queue::assertPushed(GuestAssistantJob::class, 1);
+    Queue::assertPushed(AiWhatsappReplyJob::class, 2);
+    Queue::assertNotPushed(GuestAssistantJob::class);
 });

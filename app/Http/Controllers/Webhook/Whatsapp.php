@@ -20,9 +20,9 @@ use Illuminate\Support\Facades\Cache;
  * Fork-only: incoming chats from the built-in WhatsApp gateway.
  * Root numbers (Settings > AI assistant) act as the instance owner; root actions still need the access password.
  * Other senders whose profile phone number matches a user get read-only dashboard data.
- * People in the CRM's contacts are answered there: the gateway passes a message on only when the answer says crm = true, so
- * logins, OTPs and root commands never reach the CRM.
- * Everyone else chats with the owner's personal assistant (GuestAssistantJob), which passes their messages on to the owner.
+ * Everyone else is answered by the CRM while it runs: the gateway passes a message on only when the answer says crm = true, so
+ * logins, OTPs and root commands never reach it.
+ * Without the CRM they chat with the owner's personal assistant (GuestAssistantJob), which passes their messages on to the owner.
  */
 class Whatsapp extends Controller
 {
@@ -47,7 +47,7 @@ class Whatsapp extends Controller
         }
         $root = AiSettings::current()->isRootNumber($number);
         // "1" is main menu option 1 (loan services), unless it answers a menu the CRM just sent.
-        if ($body === '1' && ! MeharBot::wants($number, '') && ! (! $root && $request->boolean('crm_menu') && $crm->hasContact($number))) {
+        if ($body === '1' && ! MeharBot::wants($number, '') && ! (! $root && $request->boolean('crm_menu') && $crm->hasContact($number) !== null)) {
             $body = 'login';
         }
 
@@ -60,14 +60,15 @@ class Whatsapp extends Controller
 
             return response()->json(['ok' => true]);
         }
-        if (! $root && $crm->hasContact($number)) {
+        $user = $root ? self::owner($number) : self::userForNumber($number);
+        $contact = $root ? null : $crm->hasContact($number);
+        if ($contact || ($contact === false && ! $user)) {
             return response()->json(['ok' => true, 'crm' => true]);
         }
         if ($body === '') {
             return response()->json(['ok' => true]);
         }
 
-        $user = $root ? self::owner($number) : self::userForNumber($number);
         if ($user) {
             AiWhatsappReplyJob::dispatch($user->id, $number, mb_substr($body, 0, 8000), readOnly: ! $root);
         } else {

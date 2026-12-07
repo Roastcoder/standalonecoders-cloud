@@ -14,7 +14,7 @@ use RuntimeException;
  * Fork-only: the WhatsApp CRM (Roastcoder/wacrm) next to the panel, with its own database (resources/crm).
  *
  * It uses the number linked in WhatsappGateway: that gateway answers the CRM like Meta's API would (resources/whatsapp/crm.js).
- * The CRM saves only messages from its contacts. Its secrets live in .env on the host, beside the database they unlock.
+ * Everyone who writes to the number gets a contact in the CRM, except the chats the panel keeps (Webhook\Whatsapp). Its secrets live in .env on the host, beside the database they unlock.
  */
 class CrmServer
 {
@@ -101,17 +101,17 @@ class CrmServer
         $this->connectWhatsapp($env, (string) $response->json('id'));
     }
 
-    /** Whether this number is in the CRM's contacts. False when the CRM is off, so the panel answers as it would without it. */
-    public function hasContact(string $number): bool
+    /** Whether this number is in the CRM's contacts. Null when the CRM is off, so the panel answers as it would without it. */
+    public function hasContact(string $number): ?bool
     {
         try {
             $key = Crypt::decryptString(Cache::remember('crm-service-key', now()->addMinutes(10), fn () => Crypt::encryptString($this->env()['SERVICE_KEY'] ?? '')));
 
-            return $key !== '' && $this->api(['SERVICE_KEY' => $key])->connectTimeout(2)->timeout(5)
+            return $this->api(['SERVICE_KEY' => $key])->connectTimeout(2)->timeout(5)
                 ->get('http://'.self::CONTAINER.'-rest:3000/contacts', ['select' => 'id', 'limit' => 1, 'phone_normalized' => 'eq.'.preg_replace('/\D/', '', $number)])
                 ->throw()->json() !== [];
         } catch (\Throwable) {
-            return false;
+            return null;
         }
     }
 
