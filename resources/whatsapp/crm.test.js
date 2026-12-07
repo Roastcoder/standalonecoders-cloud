@@ -2,6 +2,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createCrm, derive, PHONE_ID, ACCOUNT_ID } = require('./crm.js');
 
 const SECRET = 's'.repeat(48);
@@ -30,10 +33,13 @@ function setup() {
                 return new Response('file', { headers: { 'content-type': 'application/pdf' } });
             }
             assert.equal(options.headers['X-Hub-Signature-256'], 'sha256=' + crypto.createHmac('sha256', derive(SECRET, 'crm-webhook')).update(options.body).digest('hex'));
-            events.push(JSON.parse(options.body).entry[0].changes[0].value);
+            const [change] = JSON.parse(options.body).entry[0].changes;
+            events.push(change.field === 'messages' ? change.value : change);
             return new Response('{}');
         },
         ackDelay: 0,
+        templateDelay: 30,
+        templatesFile: path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'crm-')), 'templates.json'),
     });
     const call = async (method, path, body, token = derive(SECRET, 'crm-token')) => {
         const result = {};
@@ -72,7 +78,7 @@ test('sends texts, replies and files, and reports delivery only for its own mess
 test('explains what cannot be sent', async () => {
     const { call } = setup();
     const send = (body) => call('POST', `/${PHONE_ID}/messages`, body);
-    assert.match((await send({ to: '1', type: 'template', template: {} })).json.error.message, /Templates need/);
+    assert.match((await send({ to: '1', type: 'template', template: {} })).json.error.message, /does not exist/);
     assert.equal((await send({ to: '1999', type: 'text', text: { body: 'x' } })).json.error.code, 131026);
 });
 
@@ -80,8 +86,10 @@ test('turns buttons into numbered options and the answer back into a tap', async
     const { crm, call, incoming, sends, events } = setup();
     const buttons = [{ reply: { id: 'a', title: 'Yes' } }, { reply: { id: 'b', title: 'No' } }];
     await call('POST', `/${PHONE_ID}/messages`, { to: '15551112222', type: 'interactive', interactive: { type: 'button', body: { text: 'Sure?' }, action: { buttons } } });
-    assert.equal(sends[0].content, 'Sure?\n\n1. Yes\n2. No');
+    assert.equal(sends[0].content, 'Sure?\n\n1️⃣ Yes\n2️⃣ No\n\n_Reply with a number_');
+    assert.equal(crm.hasMenu('15551112222'), true);
     await crm.onMessage(incoming({ body: ' 2 ' }));
+    assert.equal(crm.hasMenu('15551112222'), false);
     await crm.onMessage(incoming({ body: '2' }));
     assert.deepEqual(events[0].messages[0].interactive, { type: 'button_reply', button_reply: { id: 'b', title: 'No' } });
     assert.equal(events[1].messages[0].text.body, '2');
@@ -113,4 +121,37 @@ test('downloads a received file only when the CRM asks for it', async () => {
     const file = await call('GET', new URL(info.url).pathname.slice('/graph'.length));
     assert.equal(file.body.toString(), 'png');
     assert.equal((await call('GET', '/m' + Buffer.from('gone').toString('base64url'))).status, 404);
+});
+
+test('keeps templates and sends them filled in, one after the other', async () => {
+    const { call, sends, events } = setup();
+    const components = [
+        { type: 'HEADER', format: 'TEXT', text: 'Quote ready' },
+        { type: 'BODY', text: 'Hi {{1}}, total {{2}}.' },
+        { type: 'FOOTER', text: 'Shop' },
+        { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Accept' }, { type: 'URL', text: 'Open', url: 'https://x.test/{{1}}' }] },
+    ];
+    const create = (extra) => call('POST', `/${ACCOUNT_ID}/message_templates`, { name: 'quote', language: 'en_US', category: 'UTILITY', components, ...extra });
+    const { id, status } = (await create()).json;
+    assert.equal(status, 'APPROVED');
+    assert.equal((await create()).status, 400);
+    assert.equal((await create({ name: 'photo', components: [{ type: 'HEADER', format: 'IMAGE' }, components[1]] })).status, 400);
+    assert.equal((await call('GET', `/${ACCOUNT_ID}/message_templates?limit=100`)).json.data[0].id, id);
+
+    const send = (values) => call('POST', `/${PHONE_ID}/messages`, { to: '15551112222', type: 'template', template: { name: 'quote', language: { code: 'en_US' }, components: [
+        { type: 'body', parameters: values.map((text) => ({ type: 'text', text })) },
+        { type: 'button', sub_type: 'url', index: '1', parameters: [{ type: 'text', text: 'q7' }] },
+    ] } });
+    assert.equal((await send(['Ada'])).json.error.code, 132000);
+    const started = Date.now();
+    await Promise.all([send(['Ada', '$& 5']), send(['Bob', '6'])]);
+    assert.ok(Date.now() - started >= 25);
+    assert.equal(sends[0].content, '*Quote ready*\n\nHi Ada, total $& 5.\n\nOpen: https://x.test/q7\n\n1️⃣ Accept\n\n_Shop_');
+
+    await call('POST', `/${id}`, { components: [{ type: 'BODY', text: 'New' }] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(events.at(-1).field, 'message_template_status_update');
+    assert.equal(events.at(-1).value.message_template_id, id);
+    await call('DELETE', `/${ACCOUNT_ID}/message_templates?name=quote&hsm_id=${id}`);
+    assert.deepEqual((await call('GET', `/${ACCOUNT_ID}/message_templates`)).json.data, []);
 });

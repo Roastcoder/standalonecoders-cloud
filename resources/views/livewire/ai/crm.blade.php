@@ -56,7 +56,8 @@
             <ul class="list-disc pl-5">
                 <li>Only chats with people in the CRM's contacts are saved, from the moment you add them.</li>
                 <li>Replies you send from your phone, and automatic replies from this panel, do not show in the CRM.</li>
-                <li>Message templates and broadcasts need WhatsApp's official Business API and do not work here.</li>
+                <li>People in the CRM's contacts are answered by the CRM, not by this panel's assistant. The loan bot's "login" works for everyone, and its passwords and OTPs never reach the CRM.</li>
+                <li>Templates are sent as normal messages, a few seconds apart. Keep broadcasts small: WhatsApp blocks numbers that send in bulk.</li>
             </ul>
         </div>
     </div>

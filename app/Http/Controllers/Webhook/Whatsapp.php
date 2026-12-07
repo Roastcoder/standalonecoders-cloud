@@ -9,6 +9,7 @@ use App\Jobs\MeharBotJob;
 use App\Jobs\SendWhatsappMessageJob;
 use App\Models\AiSettings;
 use App\Models\User;
+use App\Services\CrmServer;
 use App\Services\MeharBot;
 use App\Services\WhatsappGateway;
 use Illuminate\Http\JsonResponse;
@@ -19,6 +20,8 @@ use Illuminate\Support\Facades\Cache;
  * Fork-only: incoming chats from the built-in WhatsApp gateway.
  * Root numbers (Settings > AI assistant) act as the instance owner; root actions still need the access password.
  * Other senders whose profile phone number matches a user get read-only dashboard data.
+ * People in the CRM's contacts are answered there: the gateway passes a message on only when the answer says crm = true, so
+ * logins, OTPs and root commands never reach the CRM.
  * Everyone else chats with the owner's personal assistant (GuestAssistantJob), which passes their messages on to the owner.
  */
 class Whatsapp extends Controller
@@ -27,7 +30,7 @@ class Whatsapp extends Controller
 
     private const VIDEO_START = '🎬 *Video generation*';
 
-    public function __invoke(Request $request, WhatsappGateway $gateway): JsonResponse
+    public function __invoke(Request $request, WhatsappGateway $gateway, CrmServer $crm): JsonResponse
     {
         abort_unless($gateway->isValidSecret($request->header('X-Whatsapp-Secret')), 401);
 
@@ -35,28 +38,35 @@ class Whatsapp extends Controller
         $body = trim((string) $request->input('body'));
         $id = (string) $request->input('id');
         $media = is_array($request->input('media')) ? $request->input('media') : null;
-        if (strlen($number) < 10 || ($body === '' && ! $media) || $id === '' || ! Cache::add('whatsapp-message:'.$id, true, now()->addDay())) {
+        if (strlen($number) < 10 || $id === '' || ! Cache::add('whatsapp-message:'.$id, true, now()->addDay())) {
             return response()->json(['ok' => true]);
         }
 
         if (self::mainMenu($number, $body)) {
             return response()->json(['ok' => true]);
         }
-        if ($body === '1' && ! MeharBot::wants($number, '')) {
-            $body = 'login'; // main menu option 1: loan services
+        $root = AiSettings::current()->isRootNumber($number);
+        // "1" is main menu option 1 (loan services), unless it answers a menu the CRM just sent.
+        if ($body === '1' && ! MeharBot::wants($number, '') && ! (! $root && $request->boolean('crm_menu') && $crm->hasContact($number))) {
+            $body = 'login';
         }
 
         // Mehar Advisory dashboard users: "login" starts the bot, and it keeps the chat while the session lasts.
         if (MeharBot::wants($number, $body)) {
+            if ($body === '' && ! $media) {
+                return response()->json(['ok' => true]);
+            }
             MeharBotJob::dispatch($number, mb_substr($body, 0, 2000), $media ? array_intersect_key($media, array_flip(['id', 'mimetype', 'filename', 'size'])) : null);
 
             return response()->json(['ok' => true]);
+        }
+        if (! $root && $crm->hasContact($number)) {
+            return response()->json(['ok' => true, 'crm' => true]);
         }
         if ($body === '') {
             return response()->json(['ok' => true]);
         }
 
-        $root = AiSettings::current()->isRootNumber($number);
         $user = $root ? self::owner($number) : self::userForNumber($number);
         if ($user) {
             AiWhatsappReplyJob::dispatch($user->id, $number, mb_substr($body, 0, 8000), readOnly: ! $root);
@@ -97,7 +107,7 @@ class Whatsapp extends Controller
             return true;
         }
         if ($menu) {
-            SendWhatsappMessageJob::dispatch($number, self::MAIN_MENU."\n\n1️⃣ Loan services (Mehar Advisory)\n2️⃣ Video generation (StoryFrame AI)\n\nReply *1* or *2*.");
+            SendWhatsappMessageJob::dispatch($number, self::MAIN_MENU."\nChoose a service.\n\n1️⃣ Loan services (Mehar Advisory)\n2️⃣ Video generation (StoryFrame AI)\n\n_Reply with 1 or 2_");
 
             return true;
         }

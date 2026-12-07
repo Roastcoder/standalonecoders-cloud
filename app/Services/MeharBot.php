@@ -410,22 +410,22 @@ class MeharBot
         $role = strtolower($this->session['role'] ?? '');
         $name = $this->session['name'] ?? '';
         $items = collect($this->menuItems())->map(function (string $key, int $i) {
-            [$icon, $label] = self::MENU_ITEMS[$key];
+            $label = self::MENU_ITEMS[$key][1];
             $label = $key === 'queue' ? $this->desk()[2] : $label;
             $extra = match (true) {
                 $key === 'loan' && $this->canSeeCibil() => ' · CIBIL',
                 default => '',
             };
 
-            return '*'.($i + 1)."* {$icon} {$label}{$extra}";
+            return '*'.($i + 1)."* {$label}{$extra}";
         })->implode("\n");
         $tips = match (true) {
             $this->isApprover() && ! $this->canSeeCibil() => ['*MEHCAR0737 payment*', '*jaygopal ka payment*', '*MEHCAR0737 pdf*'],
             $this->canSeeCibil() => ['*MEHCAR0737*', '*jaygopal ki file*', '*MEHCAR0737 cibil*', '*RJ60HS6517 challan*'],
             default => ['*MEHCAR0737*', '*jaygopal ki file*', '*rc RJ60HS6517*', '*MEHCAR0737 pdf*'],
         };
-        $this->say(trim($lead."\n\n*{$this->desk()[0]}* · Mehar Advisory\n".($name !== '' ? "👤 {$name}".($role !== '' ? ' · '.Str::headline($role) : '')."\n" : '')
-            ."━━━━━━━━━━━━━━\n{$items}\n━━━━━━━━━━━━━━\n*9* 🚪 Log out\n\n💬 Or just type: ".implode(', ', $tips)."\n_Send *menu* any time._"));
+        $this->say(trim($lead."\n\n*{$this->desk()[0]}*\n".($name !== '' ? "👤 {$name}".($role !== '' ? ' · '.Str::headline($role) : '')."\n" : '')
+            ."\nChoose an option, or just type what you need.\n\n{$items}\n*9* Log out\n\n> Try: ".implode(', ', $tips)."\n\n_Mehar Advisory · Send menu any time_"));
     }
 
     private function menuChoice(string $text): void
@@ -1046,9 +1046,10 @@ class MeharBot
         return collect($fields)->filter(fn ($value) => filled($value))->map(fn ($value, string $label) => "*{$label}:* {$value}")->implode("\n");
     }
 
+    /** Options are written as "*1* Label" at the start of a line and shown like the buttons of a WhatsApp template. */
     private function say(string $text): void
     {
-        $this->replies[] = $text;
+        $this->replies[] = preg_replace('/^\*(\d)\* /mu', "\$1\u{FE0F}\u{20E3} ", $text);
     }
 
     private function forget(string $reply): void
