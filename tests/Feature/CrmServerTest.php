@@ -117,3 +117,9 @@ it('shows the CRM page to instance admins only and forgets the password', functi
     Once::flush();
     Livewire::actingAs($employee)->test(Crm::class)->assertRedirect(route('dashboard'));
 });
+
+it('ships every resource folder the services read in the production image', function () {
+    $dockerfile = file_get_contents(base_path('docker/production/Dockerfile'));
+
+    expect($dockerfile)->toContain('resources/crm ./resources/crm')->toContain('resources/whatsapp ./resources/whatsapp');
+});
