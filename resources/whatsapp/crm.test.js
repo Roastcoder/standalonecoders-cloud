@@ -88,6 +88,9 @@ test('turns buttons into numbered options and the answer back into a tap', async
     await call('POST', `/${PHONE_ID}/messages`, { to: '15551112222', type: 'interactive', interactive: { type: 'button', body: { text: 'Sure?' }, action: { buttons } } });
     assert.equal(sends[0].content, 'Sure?\n\n1️⃣ Yes\n2️⃣ No\n\n_Reply with a number_');
     assert.equal(crm.hasMenu('15551112222'), true);
+    await crm.onMessage(incoming({ body: '1' }), true);
+    assert.deepEqual([events[0].messages[0].text.body, events.shift().messages[0].answered_elsewhere], ['1', true]);
+    assert.equal(crm.hasMenu('15551112222'), true);
     await crm.onMessage(incoming({ body: ' 2 ' }));
     assert.equal(crm.hasMenu('15551112222'), false);
     await crm.onMessage(incoming({ body: '2' }));

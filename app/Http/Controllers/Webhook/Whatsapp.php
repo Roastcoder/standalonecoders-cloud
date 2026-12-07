@@ -20,8 +20,9 @@ use Illuminate\Support\Facades\Cache;
  * Fork-only: incoming chats from the built-in WhatsApp gateway.
  * Root numbers (Settings > AI assistant) act as the instance owner; root actions still need the access password.
  * Other senders whose profile phone number matches a user get read-only dashboard data.
- * Everyone else is answered by the CRM while it runs: the gateway passes a message on only when the answer says crm = true, so
- * logins, OTPs and root commands never reach it.
+ * Everyone else is answered by the CRM while it runs.
+ * The answer's "crm" tells the gateway what to do: "answer" passes the message to the CRM, "show" only lets the CRM show it because
+ * the panel or StoryFrame answers, and without it the CRM never sees it (root commands, and loan bot chats with their passwords and OTPs).
  * Without the CRM they chat with the owner's personal assistant (GuestAssistantJob), which passes their messages on to the owner.
  */
 class Whatsapp extends Controller
@@ -42,12 +43,14 @@ class Whatsapp extends Controller
             return response()->json(['ok' => true]);
         }
 
-        if (self::mainMenu($number, $body)) {
-            return response()->json(['ok' => true]);
-        }
         $root = AiSettings::current()->isRootNumber($number);
+        $show = $root ? ['ok' => true] : ['ok' => true, 'crm' => 'show'];
+        $session = MeharBot::wants($number, '');
+        if (self::mainMenu($number, $body)) {
+            return response()->json($session ? ['ok' => true] : $show);
+        }
         // "1" is main menu option 1 (loan services), unless it answers a menu the CRM just sent.
-        if ($body === '1' && ! MeharBot::wants($number, '') && ! (! $root && $request->boolean('crm_menu') && $crm->hasContact($number) !== null)) {
+        if ($body === '1' && ! $session && ! (! $root && $request->boolean('crm_menu') && $crm->isReachable())) {
             $body = 'login';
         }
 
@@ -58,15 +61,14 @@ class Whatsapp extends Controller
             }
             MeharBotJob::dispatch($number, mb_substr($body, 0, 2000), $media ? array_intersect_key($media, array_flip(['id', 'mimetype', 'filename', 'size'])) : null);
 
-            return response()->json(['ok' => true]);
+            return response()->json($session ? ['ok' => true] : $show); // Without a session this is just the word "login".
         }
         $user = $root ? self::owner($number) : self::userForNumber($number);
-        $contact = $root ? null : $crm->hasContact($number);
-        if ($contact || ($contact === false && ! $user)) {
-            return response()->json(['ok' => true, 'crm' => true]);
+        if (! $root && ! $user && $crm->isReachable()) {
+            return response()->json(['ok' => true, 'crm' => 'answer']);
         }
         if ($body === '') {
-            return response()->json(['ok' => true]);
+            return response()->json($show);
         }
 
         if ($user) {
@@ -75,7 +77,7 @@ class Whatsapp extends Controller
             GuestAssistantJob::dispatch($number, mb_substr($body, 0, 3000));
         }
 
-        return response()->json(['ok' => true]);
+        return response()->json($show);
     }
 
     /**

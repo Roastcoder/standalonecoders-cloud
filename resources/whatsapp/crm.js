@@ -181,11 +181,12 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
     const isPerson = (id) => /@(c\.us|lid)$/.test(String(id));
     const receive = (number, name, message) => push({ contacts: [{ wa_id: number, profile: { name: name || number } }], messages: [{ from: number, ...message }] });
 
-    async function onMessage(message) {
+    /** @param showOnly another bot answers this message: the CRM saves it and stays quiet */
+    async function onMessage(message, showOnly = false) {
         if (message.fromMe || !isPerson(message.from)) {
             return;
         }
-        const payload = { id: message.id._serialized, timestamp: String(message.timestamp) };
+        const payload = { id: message.id._serialized, timestamp: String(message.timestamp), ...(showOnly && { answered_elsewhere: true }) };
         const number = digits(await numberOf(message.from));
         if (!number) {
             return;
@@ -202,7 +203,7 @@ function createCrm({ client, MessageMedia, secret, webhookUrl, state, send, numb
             const { latitude, longitude, name, address } = message.location;
             Object.assign(payload, { type: 'location', location: { latitude: Number(latitude), longitude: Number(longitude), name, address } });
         } else if (message.type === 'chat') {
-            const menu = hasMenu(number) ? menus.get(number) : null;
+            const menu = !showOnly && hasMenu(number) ? menus.get(number) : null;
             const answer = message.body.trim().toLowerCase();
             const option = menu?.options.find((item, index) => answer === String(index + 1) || answer === String(item.title).toLowerCase());
             if (option) {
