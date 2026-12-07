@@ -1,0 +1,228 @@
+# Fork-only: the WhatsApp CRM (Roastcoder/wacrm) with the parts of Supabase it uses. App\Services\CrmServer copies this to
+# /data/coolify/crm next to a .env with the secrets, and Traefik serves it all on one domain. The database is only on `private`.
+name: sc-crm
+
+x-service: &service
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "2" }
+
+services:
+  db:
+    <<: *service
+    container_name: coolify-crm-db
+    image: supabase/postgres:15.8.1.085
+    command: postgres -c config_file=/etc/postgresql/postgresql.conf -c log_min_messages=fatal -c shared_buffers=64MB
+    mem_limit: 512m
+    environment:
+      POSTGRES_HOST: /var/run/postgresql
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      PGPASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: postgres
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_EXP: 3600
+    volumes:
+      - ./db:/var/lib/postgresql/data
+      - db-config:/etc/postgresql-custom
+      - ./roles.sql:/docker-entrypoint-initdb.d/init-scripts/99-roles.sql:ro
+    networks: [private]
+    healthcheck:
+      test: pg_isready -U postgres -h 127.0.0.1
+      interval: 5s
+      retries: 30
+
+  auth:
+    <<: *service
+    container_name: coolify-crm-auth
+    image: supabase/gotrue:v2.186.0
+    mem_limit: 128m
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      API_EXTERNAL_URL: https://${CRM_DOMAIN}/auth/v1
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://supabase_auth_admin:${DB_PASSWORD}@db:5432/postgres
+      GOTRUE_SITE_URL: https://${CRM_DOMAIN}
+      # The domain is public: logins are only created on the panel's CRM page.
+      GOTRUE_DISABLE_SIGNUP: "true"
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_EXTERNAL_PHONE_ENABLED: "false"
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_EXP: 3600
+      GOTRUE_JWT_SECRET: ${JWT_SECRET}
+    networks: [private, coolify]
+    healthcheck:
+      test: wget -q --spider http://127.0.0.1:9999/health
+      interval: 5s
+      retries: 30
+
+  rest:
+    <<: *service
+    container_name: coolify-crm-rest
+    image: postgrest/postgrest:v14.6
+    mem_limit: 128m
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PGRST_DB_URI: postgres://authenticator:${DB_PASSWORD}@db:5432/postgres
+      PGRST_DB_SCHEMAS: public
+      PGRST_DB_MAX_ROWS: 1000
+      PGRST_DB_EXTRA_SEARCH_PATH: public,extensions
+      PGRST_DB_ANON_ROLE: anon
+      PGRST_DB_POOL: 5
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+    networks: [private, coolify]
+
+  realtime:
+    <<: *service
+    container_name: coolify-crm-realtime
+    image: supabase/realtime:v2.76.5
+    mem_limit: 512m
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      PORT: 4000
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: supabase_admin
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: postgres
+      DB_AFTER_CONNECT_QUERY: SET search_path TO _realtime
+      DB_ENC_KEY: supabaserealtime
+      API_JWT_SECRET: ${JWT_SECRET}
+      METRICS_JWT_SECRET: ${JWT_SECRET}
+      SECRET_KEY_BASE: ${REALTIME_SECRET}
+      ERL_AFLAGS: -proto_dist inet_tcp
+      DNS_NODES: "''"
+      RLIMIT_NOFILE: 10000
+      APP_NAME: realtime
+      SEED_SELF_HOST: "true"
+      RUN_JANITOR: "true"
+      LOG_LEVEL: error
+    networks:
+      private:
+      coolify:
+        # Realtime takes the tenant (realtime-dev) from the first part of the host name.
+        aliases: [realtime-dev.coolify-crm]
+    healthcheck:
+      test: 'curl -sSfL --head -o /dev/null -H "Authorization: Bearer ${ANON_KEY}" http://127.0.0.1:4000/api/tenants/realtime-dev/health'
+      interval: 10s
+      start_period: 30s
+      retries: 10
+
+  storage:
+    <<: *service
+    container_name: coolify-crm-storage
+    image: supabase/storage-api:v1.44.2
+    mem_limit: 384m
+    depends_on:
+      db: { condition: service_healthy }
+      rest: { condition: service_started }
+    environment:
+      ANON_KEY: ${ANON_KEY}
+      SERVICE_KEY: ${SERVICE_KEY}
+      AUTH_JWT_SECRET: ${JWT_SECRET}
+      PGRST_JWT_SECRET: ${JWT_SECRET}
+      POSTGREST_URL: http://rest:3000
+      DATABASE_URL: postgres://supabase_storage_admin:${DB_PASSWORD}@db:5432/postgres
+      STORAGE_PUBLIC_URL: https://${CRM_DOMAIN}
+      REQUEST_ALLOW_X_FORWARDED_PATH: "true"
+      FILE_SIZE_LIMIT: 52428800
+      STORAGE_BACKEND: file
+      FILE_STORAGE_BACKEND_PATH: /var/lib/storage
+      TENANT_ID: stub
+      REGION: local
+      GLOBAL_S3_BUCKET: stub
+      ENABLE_IMAGE_TRANSFORMATION: "false"
+    volumes:
+      - ./files:/var/lib/storage
+    networks: [private, coolify]
+    healthcheck:
+      test: wget -q --spider http://127.0.0.1:5000/status
+      interval: 5s
+      retries: 30
+
+  # The CRM image carries its database changes: copy them out, then apply the new ones.
+  migration-files:
+    image: ${CRM_IMAGE}
+    user: "0"
+    entrypoint: sh -c "rm -rf /out/* && cp /migrations/*.sql /out/"
+    volumes: [migrations:/out]
+    network_mode: none
+
+  migrate:
+    image: supabase/postgres:15.8.1.085
+    depends_on:
+      migration-files: { condition: service_completed_successfully }
+      # They create the auth and storage tables the CRM's own tables refer to.
+      auth: { condition: service_healthy }
+      storage: { condition: service_healthy }
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: postgres
+      PGPASSWORD: ${DB_PASSWORD}
+    entrypoint: bash /migrate.sh
+    volumes:
+      - migrations:/migrations:ro
+      - ./migrate.sh:/migrate.sh:ro
+    networks: [private]
+
+  app:
+    <<: *service
+    container_name: coolify-crm
+    image: ${CRM_IMAGE}
+    mem_limit: 768m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    environment:
+      NEXT_PUBLIC_SUPABASE_URL: https://${CRM_DOMAIN}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${ANON_KEY}
+      NEXT_PUBLIC_SITE_URL: https://${CRM_DOMAIN}
+      SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_KEY}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      META_APP_SECRET: ${WEBHOOK_SECRET}
+      META_API_BASE_URL: http://coolify-whatsapp:3000/graph
+      AUTOMATION_CRON_SECRET: ${CRON_SECRET}
+      WHATSAPP_KNOWN_CONTACTS_ONLY: "true"
+    networks: [private, coolify]
+    healthcheck:
+      test: wget -q --spider http://127.0.0.1:3000/login
+      interval: 10s
+      start_period: 30s
+      retries: 10
+
+  # Wakes waiting automations and flows every minute.
+  cron:
+    <<: *service
+    container_name: coolify-crm-cron
+    image: busybox:1.37
+    mem_limit: 16m
+    depends_on:
+      app: { condition: service_healthy }
+    environment:
+      CRON_SECRET: ${CRON_SECRET}
+    command:
+      - sh
+      - -c
+      - |
+        while sleep 60; do
+          for job in automations flows; do
+            wget -q -T 50 -O /dev/null --header "x-cron-secret: $$CRON_SECRET" "http://app:3000/api/$$job/cron" || echo "$$job failed"
+          done
+        done
+    networks: [private]
+
+networks:
+  private:
+  coolify:
+    external: true
+
+volumes:
+  db-config:
+  migrations:

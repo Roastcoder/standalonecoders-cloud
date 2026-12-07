@@ -12,7 +12,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=true \
 WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
-COPY index.js ./
+COPY index.js crm.js ./
 
 VOLUME /data
 EXPOSE 3000

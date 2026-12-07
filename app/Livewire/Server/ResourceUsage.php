@@ -29,6 +29,13 @@ class ResourceUsage extends Component
         'coolify-mail' => 'Mail server',
         'coolify-webmail' => 'Webmail',
         'coolify-vscode' => 'VS Code',
+        'coolify-crm' => 'CRM',
+        'coolify-crm-db' => 'CRM database',
+        'coolify-crm-auth' => 'CRM logins',
+        'coolify-crm-rest' => 'CRM data API',
+        'coolify-crm-realtime' => 'CRM live updates',
+        'coolify-crm-storage' => 'CRM files',
+        'coolify-crm-cron' => 'CRM scheduler',
     ];
 
     public Server $server;
