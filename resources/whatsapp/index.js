@@ -45,6 +45,28 @@ client.on('ready', () => {
         .then(([match]) => { meLid = match?.lid ?? null; })
         .catch(() => {});
 });
+// whatsapp-web.js can fail while it adds its listeners at start-up. It hides the error and never reports ready,
+// although WhatsApp is connected. A second try works.
+const attachEventListeners = client.attachEventListeners.bind(client);
+client.attachEventListeners = async () => {
+    for (let attempt = 1; ; attempt++) {
+        let timer;
+        try {
+            return await Promise.race([
+                attachEventListeners(),
+                new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timed out')), 30_000); }),
+            ]);
+        } catch (error) {
+            console.log(`WhatsApp listeners, try ${attempt} failed:`, error?.message ?? error);
+            if (attempt === 5) {
+                process.exit(1); // Docker starts it again.
+            }
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+};
 client.on('auth_failure', () => { state = 'disconnected'; });
 client.on('disconnected', (reason) => {
     console.log('WhatsApp disconnected:', reason);
