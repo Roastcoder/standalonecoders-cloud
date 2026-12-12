@@ -124,11 +124,17 @@ it('ships every resource folder the services read in the production image', func
     expect($dockerfile)->toContain('resources/crm ./resources/crm')->toContain('resources/whatsapp ./resources/whatsapp');
 });
 
-it('takes messages only while it is up and has the linked number', function () {
-    Http::fake(['coolify-crm-rest:3000/whatsapp_config*' => Http::sequence()->push([['id' => 'c1']])->push([])->push('down', 500)]);
+it('lets the bots answer saved contacts only', function () {
+    $contact = fn (string $created, ?string $first, array $tags = []) => [['created_at' => $created, 'conversations' => [['first_inbound_at' => $first]], 'contact_tags' => array_map(fn ($name) => ['tags' => ['name' => $name]], $tags)]];
+    Http::fake(['coolify-crm-rest:3000/contacts*' => Http::sequence()
+        ->push($contact('2026-12-01T10:00:00Z', '2026-12-05T10:00:00Z'))
+        ->push($contact('2026-12-01T10:00:00Z', null))
+        ->push($contact('2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z'))
+        ->push($contact('2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z', ['bot on']))
+        ->push([])
+        ->push('down', 500)]);
     $crm = crmWithEnv(['SERVICE_KEY' => 'service']);
 
-    expect($crm->isReachable())->toBeTrue()
-        ->and($crm->isReachable())->toBeFalse()
-        ->and($crm->isReachable())->toBeFalse();
+    expect(array_map(fn () => $crm->botMayAnswer('+91 90000 00001'), range(1, 6)))->toBe([true, true, false, true, false, null]);
+    Http::assertSent(fn ($request) => $request['phone_normalized'] === 'eq.919000000001');
 });
