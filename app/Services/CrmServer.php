@@ -101,17 +101,34 @@ class CrmServer
         $this->connectWhatsapp($env, (string) $response->json('id'));
     }
 
-    /** Whether the CRM is up and can take a message. When it is not, the panel answers as it would without it. */
-    public function isReachable(): bool
+    /** The tag that lets the CRM's bots answer a contact it created by itself. */
+    public const BOT_TAG = 'Bot on';
+
+    /**
+     * Whether the CRM's bots may answer this number: only contacts saved before they first wrote, or tagged BOT_TAG.
+     * Everyone else only shows there. Null when the CRM is off, so the panel answers as it would without it.
+     */
+    public function botMayAnswer(string $number): ?bool
     {
         try {
             $key = Crypt::decryptString(Cache::remember('crm-service-key', now()->addMinutes(10), fn () => Crypt::encryptString($this->env()['SERVICE_KEY'] ?? '')));
-
-            return $this->api(['SERVICE_KEY' => $key])->connectTimeout(2)->timeout(5)
-                ->get('http://'.self::CONTAINER.'-rest:3000/whatsapp_config', ['select' => 'id', 'limit' => 1])->throw()->json() !== [];
+            $contact = $this->api(['SERVICE_KEY' => $key])->connectTimeout(2)->timeout(5)
+                ->get('http://'.self::CONTAINER.'-rest:3000/contacts', [
+                    'select' => 'created_at,conversations(first_inbound_at),contact_tags(tags(name))',
+                    'phone_normalized' => 'eq.'.preg_replace('/\D/', '', $number),
+                    'limit' => 1,
+                ])->throw()->json(0);
         } catch (\Throwable) {
+            return null;
+        }
+        if (! $contact) {
             return false;
         }
+        $firstMessage = collect($contact['conversations'] ?? [])->pluck('first_inbound_at')->filter()->min();
+        // The CRM creates a contact for a new sender in the same second as their first message.
+        $saved = ! $firstMessage || strtotime($contact['created_at']) < strtotime($firstMessage) - 60;
+
+        return $saved || collect($contact['contact_tags'] ?? [])->contains(fn (array $tag) => strcasecmp($tag['tags']['name'] ?? '', self::BOT_TAG) === 0);
     }
 
     /** Fills in the CRM's WhatsApp settings, which would otherwise ask for a Meta token. */

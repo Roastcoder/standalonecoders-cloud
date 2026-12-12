@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Cache;
  * Fork-only: incoming chats from the built-in WhatsApp gateway.
  * Root numbers (Settings > AI assistant) act as the instance owner; root actions still need the access password.
  * Other senders whose profile phone number matches a user get read-only dashboard data.
- * Everyone else is answered by the CRM while it runs.
+ * Everyone else shows in the CRM while it runs, and its bots answer the contacts saved there (CrmServer::botMayAnswer).
  * The answer's "crm" tells the gateway what to do: "answer" passes the message to the CRM, "show" only lets the CRM show it because
  * the panel or StoryFrame answers, and without it the CRM never sees it (root commands, and loan bot chats with their passwords and OTPs).
  * Without the CRM they chat with the owner's personal assistant (GuestAssistantJob), which passes their messages on to the owner.
@@ -50,7 +50,7 @@ class Whatsapp extends Controller
             return response()->json($session ? ['ok' => true] : $show);
         }
         // "1" is main menu option 1 (loan services), unless it answers a menu the CRM just sent.
-        if ($body === '1' && ! $session && ! (! $root && $request->boolean('crm_menu') && $crm->isReachable())) {
+        if ($body === '1' && ! $session && ! (! $root && $request->boolean('crm_menu') && $crm->botMayAnswer($number))) {
             $body = 'login';
         }
 
@@ -64,8 +64,9 @@ class Whatsapp extends Controller
             return response()->json($session ? ['ok' => true] : $show); // Without a session this is just the word "login".
         }
         $user = $root ? self::owner($number) : self::userForNumber($number);
-        if (! $root && ! $user && $crm->isReachable()) {
-            return response()->json(['ok' => true, 'crm' => 'answer']);
+        $bot = $root || $user ? null : $crm->botMayAnswer($number);
+        if ($bot !== null) {
+            return response()->json(['ok' => true, 'crm' => $bot ? 'answer' : 'show']);
         }
         if ($body === '') {
             return response()->json($show);

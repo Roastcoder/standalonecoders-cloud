@@ -353,7 +353,9 @@ it('leaves everyone to the CRM, but never logins, OTPs or root numbers', functio
     User::factory()->create(['id' => 0]);
     User::factory()->create()->forceFill(['phone' => '+919000000003'])->save();
     config(['services.storyframe.numbers' => '919000000004']);
-    app()->instance(CrmServer::class, Mockery::mock(CrmServer::class, ['isReachable' => true]));
+    $crm = Mockery::mock(CrmServer::class);
+    $crm->shouldReceive('botMayAnswer')->andReturnUsing(fn (string $number) => $number !== '919000000005');
+    app()->instance(CrmServer::class, $crm);
     AiSettings::current()->update(['whatsapp_secret' => str_repeat('s', 48), 'whatsapp_root_numbers' => '+919000000009']);
     $send = fn (string $number, string $body, array $extra = []) => $this->postJson(route('webhooks.whatsapp'), ['id' => fake()->uuid(), 'number' => $number, 'body' => $body, ...$extra], ['X-Whatsapp-Secret' => str_repeat('s', 48)])->assertOk()->json('crm');
 
@@ -372,7 +374,8 @@ it('leaves everyone to the CRM, but never logins, OTPs or root numbers', functio
         ->and($send('919000000002', 'hello'))->toBe('answer')
         ->and($send('919000000002', ''))->toBe('answer')
         ->and($send('919000000003', 'how is my app'))->toBe('show')
-        ->and($send('919000000004', 'hi'))->toBe('show');
+        ->and($send('919000000004', 'hi'))->toBe('show')
+        ->and($send('919000000005', 'I am interested in Hajrix'))->toBe('show');
     Queue::assertPushed(MeharBotJob::class, 4);
     Queue::assertPushed(AiWhatsappReplyJob::class, 2);
     Queue::assertNotPushed(GuestAssistantJob::class);
